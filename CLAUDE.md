@@ -1,5 +1,11 @@
 # Agent instructions — adamaton-deepresearch
 
+> **🚫 BLOCKING — never commit to `main` directly.** Adamaton's pre-commit hook hard-rejects commits to `main`/`master` from the canonical checkout. Always start with:
+> ```bash
+> cd /thearray/git/Adamaton && bin/adam claim 'deepresearch'/<task>
+> ```
+> This creates a worktree on a feature branch where you can work freely. If you accidentally edited main, run `bin/adam rescue` from the umbrella to recover. See [umbrella CLAUDE.md](../CLAUDE.md) for the full agent workflow.
+
 NanoResearch pipeline: Go Temporal orchestrator + Python sidecars. Owns the `research_*`, `llm_*`, `nano_events`, and `distill_candidates` tables.
 
 ## Before you edit
