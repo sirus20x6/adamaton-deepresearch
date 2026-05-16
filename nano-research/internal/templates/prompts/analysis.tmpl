@@ -1,0 +1,39 @@
+The experiment has been executed. Inputs:
+
+## Plan (from PLANNING)
+{{.Plan}}
+
+## Metrics (from EXECUTION)
+```json
+{{.Metrics}}
+```
+
+Produce three outputs in order:
+
+### Part 1 — `analysis.md` (Markdown)
+A precise summary of what the data shows. State which hypotheses are supported and which are not, with the numbers. Be explicit about what is speculation vs. supported by the data. Note any anomalies.
+
+### Part 2 — `figures.json` (fenced JSON code block)
+A JSON array of `FigureSpec` objects describing the plots that would best convey the finding. Each spec:
+```json
+[
+  {
+    "id": "fig_test_acc",
+    "kind": "line",
+    "title": "Test accuracy vs. epoch",
+    "xlabel": "epoch",
+    "ylabel": "test accuracy",
+    "series": [
+      {"name": "relu", "xs": [1,2,3,4,5], "ys": [0.90,0.94,0.96,0.97,0.98]},
+      {"name": "gelu", "xs": [1,2,3,4,5], "ys": [0.91,0.95,0.97,0.98,0.984]}
+    ],
+    "caption": "GELU shows a small but consistent advantage from epoch 3 onward."
+  }
+]
+```
+Allowed `kind` values: `line` | `bar` | `scatter` | `errorbar`. For `errorbar` add an `errs` array on each series.
+
+### Part 3 — `refs.bib` (fenced BibTeX)
+Up to 5 entries actually cited in `analysis.md`. If you cited none, emit an empty `% (no citations)` block.
+
+Topic: **{{.Topic}}**.

@@ -1,0 +1,10 @@
+# Python deps for dpo_train.py — installed on the Blackwell once at
+# /opt/nano-research/venv. Pinned floors only; unsloth tracks transformers
+# tightly so an upgrade run is required when transformers majors bump.
+unsloth>=2026.2.0
+trl>=0.10.0
+peft>=0.11.0
+transformers>=4.45.0
+datasets>=2.20.0
+accelerate>=0.33.0
+torch>=2.4.0

@@ -1,0 +1,32 @@
+You are condensing a research paper that came back from peer review over its word budget.
+
+## Topic
+{{.Topic}}
+
+## Current paper (LaTeX body)
+{{.Paper}}
+
+This paper is {{.CurrentWords}} words. Target {{.TargetWords}} words.
+
+Compress to the target word count without losing any of the following:
+
+- Key claims (every claim the reviewers accepted stays in).
+- Quantitative results (every number, percentage, p-value, confidence interval). Numbers MUST survive verbatim.
+- Citations. Every `\cite{...}` reference stays.
+- Figure references and the `\begin{figure}...\end{figure}` blocks for figures that carry results.
+
+What to cut:
+- Restated motivation, repeated background, throat-clearing.
+- Overlong related work; collapse to the strictly necessary citations.
+- Sentence-level padding ("In this section we will discuss...", "It is worth noting that...").
+- Redundant discussion paragraphs that re-narrate the results.
+
+Output exactly six fenced LaTeX blocks, each labelled with `% section: <name>` on the language line. Sections, in order: `abstract`, `intro`, `method`, `results`, `discussion`, `conclusion`. Do not include `\documentclass`, `\begin{document}`, or `\end{document}` — the main template wraps your sections.
+
+Output format example:
+````latex
+% section: abstract
+We study activation functions...
+````
+
+Profile: `{{.Profile}}`.

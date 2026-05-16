@@ -1,0 +1,38 @@
+You have these ideation outputs to plan from:
+
+## Hypotheses & Literature (from IDEATION stage)
+{{.Ideas}}
+
+Produce an experimental plan that tests as many of the above hypotheses as possible within the `{{.Profile}}` compute budget. Output two parts in order:
+
+### Part 1 — Plan (Markdown)
+A numbered list of experiments. For each:
+- **Name**: short slug, used as the experiment id.
+- **Tests hypothesis**: reference to one of the IDEATION hypotheses.
+- **Independent variables**: what changes across runs.
+- **Controlled variables**: what stays fixed.
+- **Dataset**: which dataset (prefer datasets that ship via `torchvision.datasets` or `datasets` HF).
+- **Model**: model family + parameter count.
+- **Training**: epochs, batch size, optimizer, LR schedule.
+- **Metric**: the single primary metric.
+- **Expected outcome**: range that would support / refute the hypothesis.
+
+### Part 2 — `experiments.json` (fenced JSON code block)
+A JSON array; one object per experiment, matching the plan above. Schema:
+```json
+[
+  {
+    "id": "exp_001",
+    "tests": "Hypothesis 1: <short name>",
+    "dataset": "mnist",
+    "model": "mlp_2x128",
+    "ind_var": "activation",
+    "values": ["relu", "gelu"],
+    "controlled": {"batch_size": 64, "epochs": 5, "lr": 0.001, "seed": 0},
+    "metric": "test_acc",
+    "expected_effect": "delta > 0.5%"
+  }
+]
+```
+
+Topic: **{{.Topic}}**. Profile: `{{.Profile}}`.

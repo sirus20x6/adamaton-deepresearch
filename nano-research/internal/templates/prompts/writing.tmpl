@@ -1,0 +1,36 @@
+Compose the LaTeX body sections for a short paper that reports the analysis. Inputs:
+
+## Topic
+{{.Topic}}
+
+## Hypotheses (IDEATION)
+{{.Ideas}}
+
+## Plan (PLANNING)
+{{.Plan}}
+
+## Analysis (ANALYSIS)
+{{.Analysis}}
+
+## Figures available (FIGURE_GEN manifest)
+```json
+{{.Figures}}
+```
+
+Produce exactly six fenced LaTeX blocks, each labelled with `% section: <name>` on the language line. Sections, in order: `abstract`, `intro`, `method`, `results`, `discussion`, `conclusion`.
+
+Hard rules:
+- Cite figures by `\ref{fig:<id>}`. Insert the figure via `\begin{figure}[t]\centering\includegraphics[width=\linewidth]{figures/<id>}\caption{<caption>}\label{fig:<id>}\end{figure}` in the `results` section.
+- Do not invent numbers. Every quantitative claim must trace to ANALYSIS.
+- Do not include `\documentclass`, `\begin{document}`, or `\end{document}` — the main template wraps your sections.
+- Cite papers as `\cite{<key>}` where `<key>` matches an entry in the BibTeX provided by ANALYSIS.
+
+Output format example:
+````latex
+% section: abstract
+We study activation functions...
+````
+
+Repeat for each of the six sections.
+
+Profile: `{{.Profile}}`.

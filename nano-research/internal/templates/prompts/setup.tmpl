@@ -1,0 +1,35 @@
+The experimental plan from PLANNING:
+
+{{.Plan}}
+
+And the structured experiments block:
+
+```json
+{{.Experiments}}
+```
+
+Produce a minimal, reproducible setup. Output three parts:
+
+### Part 1 — `environment.yml` (fenced YAML)
+A conda/mamba environment with the smallest set of dependencies that runs every experiment in the plan. Pin minor versions where the API may break (torch, transformers).
+
+### Part 2 — `repo_spec.json` (fenced JSON)
+The repo skeleton that CODING will fill in. Schema:
+```json
+{
+  "files": [
+    {"path": "train.py", "purpose": "shared training loop", "depends_on": []},
+    {"path": "data.py",  "purpose": "dataset loaders",      "depends_on": []},
+    {"path": "models.py","purpose": "model definitions",    "depends_on": []},
+    {"path": "experiments/exp_001/run.py", "purpose": "ReLU vs GELU MLP", "depends_on": ["../../train.py","../../data.py","../../models.py"]}
+  ],
+  "shared_seed": 0,
+  "stdout_format": "jsonl",
+  "stdout_schema": {"step": "int", "loss": "float", "metric_name": "string", "metric_value": "float"}
+}
+```
+
+### Part 3 — Notes (Markdown)
+Any subtleties an engineer should know before coding: data caching strategy, GPU memory expectations, expected runtime per experiment.
+
+Topic: **{{.Topic}}**. Profile: `{{.Profile}}`. Workspace: `{{.Workspace}}`.

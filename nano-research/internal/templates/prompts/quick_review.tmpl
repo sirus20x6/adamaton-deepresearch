@@ -1,0 +1,23 @@
+You are a top-tier conference reviewer doing a fast second-pass review on a revised paper.
+
+## Topic
+{{.Topic}}
+
+## Paper (LaTeX)
+{{.Paper}}
+
+Score this paper on four dimensions, 1-5 each. Be terse — no preamble, no per-dimension justification beyond what's in the JSON.
+
+Scoring rubric:
+- **soundness**: methodology, claims supported by evidence (1=major flaws, 5=airtight).
+- **novelty**: contribution beyond prior work (1=trivial, 5=clear advance).
+- **clarity**: writing, structure, figure use (1=hard to follow, 5=exemplary).
+- **overall**: would you recommend acceptance? (1=reject, 3=borderline, 5=strong accept).
+
+Output a fenced JSON block first, then 2-3 sentences of justification.
+
+```json
+{"soundness": N, "novelty": N, "clarity": N, "overall": N}
+```
+
+Then a brief 2-3 sentence justification of the overall score, focused on what changed since the prior review round.

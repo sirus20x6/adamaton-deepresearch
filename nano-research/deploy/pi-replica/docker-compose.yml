@@ -1,0 +1,59 @@
+# Standalone compose for a nano-research replica node (Pi #2).
+#
+# Runs ONLY:
+#   - nano-research-worker  (extra Temporal worker on the nano-research queue)
+#   - figure-renderer       (matplotlib sidecar)
+#
+# Backing services (postgres, temporal, skills-rae) live on Pi #1 and
+# are reached over the LAN via PI1_HOST (set in .env). Pi #1 must
+# expose:
+#   - postgres :5432   (already 0.0.0.0:5432 -> 5432 in deepresearch-compose)
+#   - temporal :7233   (REQUIRES adding `ports: ["7233:7233"]` to the
+#                       temporal service in ~/deepresearch/docker-compose.yml
+#                       and `docker compose up -d temporal`)
+#   - skills-rae :7376 (REQUIRES adding `ports: ["7376:7376"]` similarly)
+#
+# Bring-up:
+#   cp .env.example .env  # fill in PI1_HOST, set to Pi#1's eth0 IP
+#   docker compose up -d
+#
+# Verify (on Pi #1):
+#   docker exec deepresearch-temporal-1 \
+#     temporal --address temporal:7233 task-queue describe \
+#       --task-queue nano-research
+#   # Expect 2 workers polling.
+
+services:
+  nano-research-worker:
+    image: evo-nano-research:dev
+    entrypoint:
+      - /usr/local/bin/nano-research-worker
+    environment:
+      NANO_RESEARCH_DSN: postgres://postgres:postgres@${PI1_HOST}:5432/postgres?sslmode=disable
+      QWEN_BASE_URL: http://10.0.4.37:9080/v1
+      QWEN_MODEL: qwen3.6-27b-nvfp8
+      QWEN_MODEL_ID: qwen3.6-27b-nvfp8
+      SKILLS_RAE_URL: http://${PI1_HOST}:7376
+      TEMPORAL_ADDRESS: ${PI1_HOST}:7233
+      TEMPORAL_NAMESPACE: default
+      NANO_RESEARCH_LOG_LEVEL: info
+      # Figure renderer is local to this node — fast LAN-internal hop.
+      FIGURE_RENDERER_URL: http://figure-renderer:8090
+      # Stamp this worker's identity so kill-tests + dashboards can tell
+      # which physical Pi handled a given activity.
+      NANO_WORKER_LABEL: pi5-speaker
+    volumes:
+      # Workspace is per-worker on this node. nano-research stages that
+      # need cross-worker file sharing dispatch to Blackwell via rsync
+      # anyway, so this is just scratch space for the local activities.
+      - nano_workspace:/var/lib/nano-research
+    restart: unless-stopped
+
+  figure-renderer:
+    image: evo-nano-figure-renderer:dev
+    expose:
+      - "8090"
+    restart: unless-stopped
+
+volumes:
+  nano_workspace:

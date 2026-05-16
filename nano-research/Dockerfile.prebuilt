@@ -1,0 +1,14 @@
+# Thin Dockerfile that wraps pre-built arm64 binaries. Use this from
+# the Pi side: scp the binaries up, run docker build -f
+# Dockerfile.prebuilt in a dir that contains both binaries.
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates gnuplot tectonic rsync openssh-client && \
+    addgroup -S nano && adduser -S nano -G nano && \
+    mkdir -p /var/lib/nano-research && chown -R nano:nano /var/lib/nano-research
+COPY nano-research /usr/local/bin/nano-research
+COPY nano-research-worker /usr/local/bin/nano-research-worker
+RUN chmod +x /usr/local/bin/nano-research /usr/local/bin/nano-research-worker
+USER nano
+WORKDIR /home/nano
+EXPOSE 7378
+ENTRYPOINT ["/usr/local/bin/nano-research"]

@@ -1,0 +1,48 @@
+You are reviewing this paper in the role of **{{.Reviewer}}**.
+
+## Topic
+{{.Topic}}
+
+## Paper (LaTeX)
+{{.Paper}}
+
+## Analysis (background context, not part of the paper)
+{{.Analysis}}
+{{if .CitationIssues}}
+## Citation issues (from automatic OpenAlex / Semantic Scholar check)
+The reference list was validated against OpenAlex (primary) and Semantic
+Scholar (fallback). Each entry below carries one of these statuses:
+
+- `verified` — found in a catalog with title-similarity >= 0.8.
+- `not_found` — no catalog match; likely fabricated. Flag explicitly.
+- `not_checked` — the catalog lookup itself failed (network etc.); do
+  not blame the paper for these, but call them out.
+
+Raw checker output:
+```json
+{{.CitationIssues}}
+```
+
+Cite any `not_found` entries by key in your review under **Required changes**.
+{{end}}
+Critique the paper from your perspective. Be specific and tough but fair. Output two sections:
+
+### Scores (Markdown)
+A four-line block:
+- **Soundness**: N/5 — one-sentence justification
+- **Novelty**: N/5 — one-sentence justification
+- **Clarity**: N/5 — one-sentence justification
+- **Overall**: N/5 — one-sentence justification
+
+### Review (Markdown)
+3–6 paragraphs of detailed comments. Cite specific lines or claims. Distinguish:
+- **Strengths** (1 paragraph)
+- **Weaknesses** (2–3 paragraphs, the bulk of the review)
+- **Required changes** (1 paragraph, bulleted)
+- **Suggested experiments** (1 paragraph, if applicable)
+
+End with a JSON block of your numeric scores:
+
+```json
+{"soundness": 4, "novelty": 3, "clarity": 5, "overall": 4}
+```

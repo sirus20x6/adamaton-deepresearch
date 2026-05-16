@@ -1,0 +1,12 @@
+Research topic: **{{.Topic}}**
+
+Generate 3–5 concrete, falsifiable hypotheses we could test about this topic with a small ({{if eq .Profile "local_quick"}}<1 GPU-hour{{else}}few GPU-hours{{end}}) experiment. For each hypothesis include:
+
+1. The exact claim (one sentence).
+2. Why it might be true — link to known phenomena.
+3. The minimal experiment that would falsify it.
+4. The metric and the expected effect size that would distinguish a positive from a null result.
+
+Output as Markdown with a `## Hypothesis N: <short name>` heading per hypothesis. End with a `## Literature` section listing 3–10 relevant prior works (title + venue + 1-line relevance), formatted as a Markdown list. Do not invent citations; if you are uncertain about a paper, mark it `(uncertain)`.
+
+Profile: `{{.Profile}}`. Workspace: `{{.Workspace}}`.

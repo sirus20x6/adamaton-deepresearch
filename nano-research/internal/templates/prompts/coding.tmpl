@@ -1,0 +1,31 @@
+Implement the repo described in `repo_spec.json`:
+
+```json
+{{.RepoSpec}}
+```
+
+Tied to the experiments:
+
+```json
+{{.Experiments}}
+```
+
+Produce **complete, runnable PyTorch code** for every file listed in `repo_spec.json`. Hard requirements:
+
+1. **Determinism**: set `torch.manual_seed`, `numpy.random.seed`, `random.seed`, plus `torch.backends.cudnn.deterministic = True` at the top of every entry-point file. Use the `shared_seed` from the spec.
+2. **JSONL output**: each training step writes a JSON line to stdout matching `stdout_schema`. No extra prose; ANALYSIS parses this stream.
+3. **Self-contained**: no relative imports beyond what `depends_on` declares. Each `experiments/<id>/run.py` is independently runnable: `python experiments/<id>/run.py`.
+4. **Bounded I/O**: download datasets via `torchvision.datasets.MNIST(root="./data", download=True, ...)` so first-run cost is paid once.
+5. **Bounded runtime**: respect the `controlled.epochs` value in `experiments.json`; do not auto-extend.
+
+Output a series of fenced code blocks, one per file, with the file path on the language line:
+
+````python
+# path: train.py
+import torch
+...
+````
+
+Repeat for every file in `repo_spec.json`. Do not output prose between code blocks except a one-line header comment per file.
+
+Topic: **{{.Topic}}**. Profile: `{{.Profile}}`.

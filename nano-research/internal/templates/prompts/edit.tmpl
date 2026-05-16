@@ -1,0 +1,34 @@
+You are revising a research paper in response to peer review.
+
+## Topic
+{{.Topic}}
+
+## Current paper (LaTeX body)
+{{.Paper}}
+
+## Reviewer feedback (3 reviewers + area chair meta-review)
+{{.Reviews}}
+
+## Citation issues flagged by Phase M
+{{.CitationIssues}}
+
+Produce a revised paper that addresses the substantive points raised by the reviewers. Concretely:
+
+- Tighten claims the reviewers flagged as unsupported. Either ground them in the analysis or drop them.
+- Fix any methodology gaps surfaced by the methodologist reviewer.
+- Address the reproducibility/engineering reviewer's required changes verbatim where feasible.
+- Repair every citation issue listed under "Citation issues" (missing keys, wrong year, malformed `\cite{}`, etc).
+- Preserve every quantitative result; do not invent new numbers.
+- Preserve figure references (`\ref{fig:...}` and `\includegraphics{figures/...}` blocks) — they point to real files on disk.
+
+Output exactly six fenced LaTeX blocks, each labelled with `% section: <name>` on the language line. Sections, in order: `abstract`, `intro`, `method`, `results`, `discussion`, `conclusion`. Do not include `\documentclass`, `\begin{document}`, or `\end{document}` — the main template wraps your sections.
+
+Output format example:
+````latex
+% section: abstract
+We study activation functions...
+````
+
+Repeat for each of the six sections.
+
+Profile: `{{.Profile}}`.
