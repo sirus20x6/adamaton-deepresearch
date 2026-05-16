@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 
-	"github.com/sirus20x6/adamomaton-core/llmclient"
+	"github.com/sirus20x6/adamaton-core/llmclient"
 )
 
 // DistillEvalDeps owns the Phase Q eval step. It splits the training

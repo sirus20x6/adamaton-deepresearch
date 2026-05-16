@@ -10,7 +10,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/activities"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/activities"
 )
 
 // StageExecutionWorkflow runs the planned experiments.

@@ -35,8 +35,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.temporal.io/sdk/client"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/routes"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/routes"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
 
 func main() {

@@ -1,4 +1,4 @@
-# Agent instructions — adamomaton-deepresearch
+# Agent instructions — adamaton-deepresearch
 
 NanoResearch pipeline: Go Temporal orchestrator + Python sidecars. Owns the `research_*`, `llm_*`, `nano_events`, and `distill_candidates` tables.
 

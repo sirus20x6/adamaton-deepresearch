@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/activity"
 
-	"github.com/sirus20x6/adamomaton-core/llmclient"
+	"github.com/sirus20x6/adamaton-core/llmclient"
 )
 
 // DistillDataprepDeps owns the Phase Q dataset assembly step. It scans

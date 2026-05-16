@@ -15,8 +15,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.temporal.io/sdk/client"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/workflows"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/workflows"
 )
 
 // RunsConfig holds the dependencies the runs handlers need. The

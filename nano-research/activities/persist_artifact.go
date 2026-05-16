@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
 
 type PersistDeps struct {

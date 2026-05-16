@@ -18,7 +18,7 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/workflows"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/workflows"
 )
 
 // DistillRunRow is the JSON shape returned to the SPA.

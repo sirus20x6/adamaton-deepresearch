@@ -36,12 +36,12 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/sirus20x6/adamomaton-core/llmclient"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/activities"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/memory"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/skillrae"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/workflows"
+	"github.com/sirus20x6/adamaton-core/llmclient"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/activities"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/memory"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/skillrae"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/workflows"
 )
 
 func main() {

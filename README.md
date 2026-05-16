@@ -1,4 +1,4 @@
-# adamomaton-deepresearch
+# adamaton-deepresearch
 
 NanoResearch — autonomous 9-stage research pipeline. Go orchestrator (`nano-research`) + Python sidecars (`figure-renderer`, training helpers). Writes long-form research artifacts, citation chains, distill candidates.
 
@@ -48,4 +48,4 @@ Schemas owned: `evo.research_runs`, `evo.research_artifacts`, `evo.llm_sessions`
 
 ## Where this fits
 
-Calls `adamomaton-knowledge` (skills-rae) for per-stage skill context. Read by `adamomaton-platform` (dashboard `/nano` page proxies `/v1/nano/runs/*` + SSE). Writes to `evo.insights` (shared with `evolve`). Depends on `adamomaton-core`. Deployed on `pi5` (full stack) + `pi5-speaker` (worker replica). See `docs/ARCHITECTURE.md` in the umbrella.
+Calls `adamaton-knowledge` (skills-rae) for per-stage skill context. Read by `adamaton-platform` (dashboard `/nano` page proxies `/v1/nano/runs/*` + SSE). Writes to `evo.insights` (shared with `evolve`). Depends on `adamaton-core`. Deployed on `pi5` (full stack) + `pi5-speaker` (worker replica). See `docs/ARCHITECTURE.md` in the umbrella.

@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
 
 type ArtifactRow struct {

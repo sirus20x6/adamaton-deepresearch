@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/sirus20x6/adamomaton-core/llmclient"
+	"github.com/sirus20x6/adamaton-core/llmclient"
 )
 
 type LLMDeps struct {

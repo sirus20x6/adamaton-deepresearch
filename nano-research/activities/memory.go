@@ -3,7 +3,7 @@ package activities
 import (
 	"context"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/memory"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/memory"
 )
 
 type MemoryDeps struct {

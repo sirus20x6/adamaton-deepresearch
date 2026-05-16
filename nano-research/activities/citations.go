@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/bibtex"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/pluginhost"
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/store"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/bibtex"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/pluginhost"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
 
 // CitationsDeps owns the citation-checking activity. It validates each

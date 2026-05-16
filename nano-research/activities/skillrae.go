@@ -3,7 +3,7 @@ package activities
 import (
 	"context"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/skillrae"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/skillrae"
 )
 
 type SkillRAEDeps struct {

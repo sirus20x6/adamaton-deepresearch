@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sirus20x6/adamomaton-deepresearch/nano-research/internal/templates"
+	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/templates"
 )
 
 type PromptDeps struct{}
