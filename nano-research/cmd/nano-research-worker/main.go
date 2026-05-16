@@ -37,6 +37,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/sirus20x6/adamaton-core/llmclient"
+	"github.com/sirus20x6/adamaton-core/workerregistry"
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/activities"
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/memory"
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/skillrae"
@@ -117,12 +118,31 @@ func run() error {
 		MaxConcurrentActivityExecutionSize:     8,
 		MaxConcurrentWorkflowTaskExecutionSize: 8,
 	}
-	if label := os.Getenv("NANO_WORKER_LABEL"); label != "" {
+	workerLabel := os.Getenv("NANO_WORKER_LABEL")
+	if workerLabel != "" {
 		host, _ := os.Hostname()
-		wopts.Identity = fmt.Sprintf("%s@%s:%d", label, host, os.Getpid())
+		wopts.Identity = fmt.Sprintf("%s@%s:%d", workerLabel, host, os.Getpid())
 		logger.WithField("identity", wopts.Identity).Info("worker identity set")
 	}
 	w := worker.New(tc, workflows.TaskQueue, wopts)
+
+	// Self-register with evo.workers so the dashboard's /api/v1/workers
+	// (and /api/v1/racks) sees this node. NANO_WORKER_LABEL is the
+	// multi-host disambiguator (e.g. "pi5" vs "pi5-speaker"); without
+	// it the default container-ID suffix would land in the UI.
+	regOpts := workerregistry.RegisterOptions{
+		Identity:       "nano-research-worker",
+		DeclaredQueues: []string{workflows.TaskQueue},
+		Logger:         logger,
+	}
+	if workerLabel != "" {
+		regOpts.IdentityOverride = fmt.Sprintf("nano-research-worker@%s", workerLabel)
+	}
+	if sess, err := workerregistry.Register(ctx, pool, regOpts); err != nil {
+		logger.WithError(err).Warn("worker self-registration failed; worker continues without a workers row")
+	} else {
+		defer sess.Close(context.Background())
+	}
 
 	// Parent + stage workflows.
 	w.RegisterWorkflowWithOptions(workflows.ResearchWorkflow, workflow.RegisterOptions{Name: workflows.WorkflowResearch})
