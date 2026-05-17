@@ -1,24 +1,41 @@
 # nano-research multi-stage Dockerfile.
 #
-# Build stage uses the Go workspace at /src to compile the HTTP service +
-# Temporal worker as static arm64 binaries (CGO_ENABLED=0). Runtime stage
-# ships a thin alpine image with gnuplot + tectonic preinstalled so the
-# FIGURE_GEN and WRITING activities can shell out without extra layers.
+# Compiles the HTTP service (nano-research) AND the Temporal worker
+# (nano-research-worker) into the same image; entrypoint differs per
+# compose service. Runtime stage ships gnuplot + tectonic + rsync +
+# openssh-client so FIGURE_GEN / WRITING / EXECUTION activities can
+# shell out without extra layers.
 #
-# Build context must be the evo monorepo root so the workspace replace
-# directives (core/, etc.) resolve. Example:
-#   docker buildx build --platform linux/arm64 \
-#       -f nano-research/Dockerfile -t evo-nano-research:arm64 .
-
-FROM golang:1.25-alpine AS build
+# Build context MUST be the umbrella root (bin/adam ship sets it to "."),
+# because nano-research/go.mod uses replace directives like ../../core
+# that point at sibling sub-repos. --platform=$BUILDPLATFORM pins this
+# stage to the workstation's native arch (amd64); GOARCH=$TARGETARCH
+# cross-compiles to whatever the runtime image will be. Without that pin
+# every Go syscall runs through qemu-aarch64-static and the build takes
+# 30+ min instead of ~30s. Pattern mirrored from platform/plugin-host.
+FROM --platform=$BUILDPLATFORM golang:1.25-trixie AS build
+ARG TARGETARCH
 WORKDIR /src
-COPY . .
-ENV CGO_ENABLED=0 GOOS=linux
-RUN go build -trimpath -ldflags='-s -w' -o /out/nano-research ./nano-research/cmd/nano-research
-RUN go build -trimpath -ldflags='-s -w' -o /out/nano-research-worker ./nano-research/cmd/nano-research-worker
+# Copy every sub-repo + go.work so workspace mode resolves the union of
+# all member go.mods. Without workspace mode, nano-research/go.sum is
+# missing entries for deps pulled in transitively by other modules.
+COPY go.work go.work.sum* ./
+COPY core ./core
+COPY knowledge ./knowledge
+COPY deepresearch ./deepresearch
+COPY delegator ./delegator
+COPY evolve ./evolve
+COPY platform ./platform
+
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags='-s -w' \
+    -o /out/nano-research ./deepresearch/nano-research/cmd/nano-research
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags='-s -w' \
+    -o /out/nano-research-worker ./deepresearch/nano-research/cmd/nano-research-worker
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates gnuplot tectonic rsync openssh-client && \
+RUN apk add --no-cache ca-certificates gnuplot tectonic rsync openssh-client tzdata && \
     addgroup -S nano && adduser -S nano -G nano && \
     mkdir -p /var/lib/nano-research && chown -R nano:nano /var/lib/nano-research
 USER nano
