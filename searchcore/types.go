@@ -154,3 +154,23 @@ const (
 	EdgeElaborates  EdgeKind = "elaborates"
 	EdgeDerivesFrom EdgeKind = "derives_from"
 )
+
+// OrphanRow records one AdapterHit the LLM saw in an iteration's prompt
+// but did not cite in its SYNTHESIS or NEXT_QUERY. The strategy carries
+// orphans forward to subsequent iterations and may "resurrect" them if
+// the LLM ends up citing the orphan in a later iter.
+//
+// TGS-RAG Channel 2 (arxiv 2605.05643), hit-level granularity. Entity-
+// level orphans are deferred to a future phase — searchcore adapters
+// return free-text snippets, so the hit is the natural unit.
+//
+// ID is minted by the sink (see Claim.ID for the same rationale).
+type OrphanRow struct {
+	ID                uuid.UUID
+	RunID             uuid.UUID
+	QuestionID        uuid.UUID
+	StrategyID        string
+	CapturedInIter    int
+	Hit               AdapterHit
+	ResurrectedInIter *int // nil until MarkResurrected stamps it
+}

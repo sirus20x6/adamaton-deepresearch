@@ -30,15 +30,29 @@ type Flusher func(ctx context.Context, b Batch) error
 // Size is capped by Pg.MaxRowsPerBatch (default 200) so a serialized
 // batch stays well under Temporal's 2 MB activity payload cap.
 type Batch struct {
-	Claims   []searchcore.Claim
-	Evidence []searchcore.Evidence
-	Edges    []searchcore.ClaimEdge
+	Claims        []searchcore.Claim
+	Evidence      []searchcore.Evidence
+	Edges         []searchcore.ClaimEdge
+	Orphans       []searchcore.OrphanRow
+	Resurrections []ResurrectionUpdate
 }
 
-// rowCount is the total number of rows currently buffered, across all
-// three slices. Drives the MaxRowsPerBatch flush trigger.
+// ResurrectionUpdate is one MarkResurrected call buffered for the flush.
+// Applied as an UPDATE in the same txn as the orphan/claim/evidence
+// INSERTs. Only stamps rows where resurrected_in_iter IS NULL so a
+// Temporal retry won't double-stamp.
+type ResurrectionUpdate struct {
+	RunID      uuid.UUID
+	QuestionID uuid.UUID
+	HitURLs    []string
+	Iter       int
+}
+
+// rowCount is the total number of rows currently buffered. Drives the
+// MaxRowsPerBatch flush trigger. Resurrections count as one row each
+// since each one is a single UPDATE statement in the flush txn.
 func (b Batch) rowCount() int {
-	return len(b.Claims) + len(b.Evidence) + len(b.Edges)
+	return len(b.Claims) + len(b.Evidence) + len(b.Edges) + len(b.Orphans) + len(b.Resurrections)
 }
 
 // PgSink is the production ClaimSink. It buffers Claim/Evidence/Edge rows
@@ -118,6 +132,42 @@ func (s *PgSink) EmitEdge(ctx context.Context, e searchcore.ClaimEdge) error {
 		e.ID = uuid.New()
 	}
 	s.buf.Edges = append(s.buf.Edges, e)
+	s.mu.Unlock()
+	return s.maybeFlush(ctx)
+}
+
+// PersistOrphans buffers orphan rows for batched insertion. Mints IDs
+// for any rows that arrive with uuid.Nil so the call site doesn't need
+// to wait for a round-trip before linking.
+func (s *PgSink) PersistOrphans(ctx context.Context, rows []searchcore.OrphanRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	for _, r := range rows {
+		if r.ID == uuid.Nil {
+			r.ID = uuid.New()
+		}
+		s.buf.Orphans = append(s.buf.Orphans, r)
+	}
+	s.mu.Unlock()
+	return s.maybeFlush(ctx)
+}
+
+// MarkResurrected buffers an UPDATE to stamp resurrected_in_iter on the
+// matching orphan rows. The activity's UPDATE clause includes
+// `resurrected_in_iter IS NULL` so a Temporal retry can't double-stamp.
+func (s *PgSink) MarkResurrected(ctx context.Context, runID, questionID uuid.UUID, hitURLs []string, iter int) error {
+	if len(hitURLs) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	s.buf.Resurrections = append(s.buf.Resurrections, ResurrectionUpdate{
+		RunID:      runID,
+		QuestionID: questionID,
+		HitURLs:    hitURLs,
+		Iter:       iter,
+	})
 	s.mu.Unlock()
 	return s.maybeFlush(ctx)
 }
