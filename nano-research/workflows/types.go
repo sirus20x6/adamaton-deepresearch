@@ -14,22 +14,23 @@ const TaskQueue = "nano-research"
 // (ResearchStageIdeationWorkflow etc.), the prompt template selector,
 // and the workspace per-stage subdir naming.
 const (
-	StageIdeation  = "IDEATION"
-	StagePlanning  = "PLANNING"
-	StageSetup     = "SETUP"
-	StageCoding    = "CODING"
-	StageExecution = "EXECUTION"
-	StageAnalysis  = "ANALYSIS"
-	StageFigureGen = "FIGURE_GEN"
-	StageWriting   = "WRITING"
-	StageReview    = "REVIEW"
-	StageRefine    = "REFINE"
+	StageIdeation   = "IDEATION"
+	StagePlanning   = "PLANNING"
+	StageDeepSearch = "DEEP_SEARCH"
+	StageSetup      = "SETUP"
+	StageCoding     = "CODING"
+	StageExecution  = "EXECUTION"
+	StageAnalysis   = "ANALYSIS"
+	StageFigureGen  = "FIGURE_GEN"
+	StageWriting    = "WRITING"
+	StageReview     = "REVIEW"
+	StageRefine     = "REFINE"
 )
 
 // OrderedStages is the canonical pipeline order. Iterating this slice
 // keeps the parent ResearchWorkflow free of magic strings.
 var OrderedStages = []string{
-	StageIdeation, StagePlanning, StageSetup, StageCoding, StageExecution,
+	StageIdeation, StagePlanning, StageDeepSearch, StageSetup, StageCoding, StageExecution,
 	StageAnalysis, StageFigureGen, StageWriting, StageReview, StageRefine,
 }
 
@@ -38,6 +39,7 @@ const (
 	WorkflowResearch         = "ResearchWorkflow"
 	WorkflowStageIdeation    = "StageIdeationWorkflow"
 	WorkflowStagePlanning    = "StagePlanningWorkflow"
+	WorkflowStageDeepSearch  = "StageDeepSearchWorkflow"
 	WorkflowStageSetup       = "StageSetupWorkflow"
 	WorkflowStageCoding      = "StageCodingWorkflow"
 	WorkflowStageExecution   = "StageExecutionWorkflow"
@@ -55,6 +57,8 @@ const (
 	ActMarkRunStatus       = "MarkRunStatus"
 	ActCompileSkillContext = "CompileSkillContext"
 	ActQueryMemory         = "QueryMemory"
+	ActQueryMemoryByEmbedding = "QueryMemoryByEmbedding"
+	ActInsertMemory        = "InsertMemory"
 	ActRenderPrompt        = "RenderPrompt"
 	ActCallLLM             = "CallLLM"
 	ActPersistArtifact     = "PersistArtifact"
@@ -64,15 +68,22 @@ const (
 	ActAssemblePaper       = "AssemblePaper"
 	ActHarvestCandidates   = "HarvestCandidates"
 	ActEmitEvent           = "EmitEvent"
+	ActLDRDeepSearch       = "LDRDeepSearch"
 )
 
 // ResearchInput is the parent workflow's input.
 type ResearchInput struct {
-	RunID     uuid.UUID
-	SessionID uuid.UUID
-	Topic     string
-	Profile   string
-	Workspace string
+	RunID         uuid.UUID
+	SessionID     uuid.UUID
+	Topic         string
+	Profile       string
+	Workspace     string
+	UseDeepSearch bool // opt-in flag for the DEEP_SEARCH stage; default false (skip)
+	// SearchcoreStrategy, when non-empty, takes precedence over UseDeepSearch:
+	// the DEEP_SEARCH stage dispatches via searchcore.StrategyDispatchWorkflow
+	// against the named strategy ID (e.g. "iterative_refinement") instead of
+	// invoking LDR. Phase B.6 swap; both paths coexist for the parity gate.
+	SearchcoreStrategy string
 }
 
 // ResearchResult is the parent workflow's return value. ArtifactCount

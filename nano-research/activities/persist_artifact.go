@@ -72,6 +72,8 @@ func stageDir(stage string) string {
 		return "01_ideation"
 	case "PLANNING":
 		return "02_planning"
+	case "DEEP_SEARCH":
+		return "02b_deepsearch"
 	case "SETUP":
 		return "03_setup"
 	case "CODING":

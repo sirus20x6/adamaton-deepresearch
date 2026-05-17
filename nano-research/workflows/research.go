@@ -54,6 +54,7 @@ func ResearchWorkflow(ctx workflow.Context, in ResearchInput) (ResearchResult, e
 	}{
 		{StageIdeation, WorkflowStageIdeation},
 		{StagePlanning, WorkflowStagePlanning},
+		{StageDeepSearch, WorkflowStageDeepSearch},
 		{StageSetup, WorkflowStageSetup},
 		{StageCoding, WorkflowStageCoding},
 		{StageExecution, WorkflowStageExecution},
@@ -62,6 +63,14 @@ func ResearchWorkflow(ctx workflow.Context, in ResearchInput) (ResearchResult, e
 		{StageWriting, WorkflowStageWriting},
 		{StageReview, WorkflowStageReview},
 		{StageRefine, WorkflowStageRefine},
+	}
+	// Shared config propagated to every stage's StageInput. Stage workflows
+	// pick out the keys they care about (DEEP_SEARCH reads
+	// "use_deep_search"); other stages currently ignore it but it remains
+	// the extension point for future opt-in flags.
+	stageConfig := map[string]any{
+		"use_deep_search":     in.UseDeepSearch,
+		"searchcore_strategy": in.SearchcoreStrategy,
 	}
 	// Each child runs as a child workflow with its own retry policy +
 	// timeout; the parent stays small and resumable. Child workflow
@@ -89,6 +98,7 @@ func ResearchWorkflow(ctx workflow.Context, in ResearchInput) (ResearchResult, e
 			Workspace:  in.Workspace,
 			Prior:      priorArtifacts,
 			PriorTrace: priorTrace,
+			Config:     stageConfig,
 		}
 		var out StageOutput
 		err := workflow.ExecuteChildWorkflow(ctxChild, sc.WorkflowName, stageIn).Get(ctxChild, &out)
