@@ -157,4 +157,271 @@ func TestIterativeRefinement(t *testing.T) {
 			t.Errorf("Evidence[%d].ClaimID is uuid.Nil", i)
 		}
 	}
+
+	// Orphan-bridging baseline: with no citations in the canned LLM
+	// response, every hit becomes an orphan. 2 hits × 2 iters = 4 rows;
+	// none should be marked resurrected (no [O*] citations ever appear).
+	if got, want := len(memSink.Orphans), 4; got != want {
+		t.Errorf("len(Orphans) = %d, want %d", got, want)
+	}
+	for i, o := range memSink.Orphans {
+		if o.ResurrectedInIter != nil {
+			t.Errorf("Orphans[%d].ResurrectedInIter = %d, want nil", i, *o.ResurrectedInIter)
+		}
+		if o.StrategyID != "iterative_refinement" {
+			t.Errorf("Orphans[%d].StrategyID = %q, want %q", i, o.StrategyID, "iterative_refinement")
+		}
+		if o.RunID != in.RunID {
+			t.Errorf("Orphans[%d].RunID mismatch", i)
+		}
+	}
+}
+
+// citingLLM emits SYNTHESIS with [N] citations chosen by a per-call rule.
+// Used to exercise orphan capture, carry-forward, and resurrection.
+type citingLLM struct {
+	calls int
+	// citePerCall[N] is the bracketed citation slug used in call N (1-indexed).
+	// "[1] [3]" cites fresh hits 1 and 3; "[O1]" cites carried orphan 1.
+	citePerCall map[int]string
+	// seenPrompts records every User prompt the LLM saw, for prompt regression
+	// assertions.
+	seenPrompts []string
+}
+
+func (f *citingLLM) Complete(_ context.Context, req llmclient.ChatRequest) (llmclient.ChatResponse, error) {
+	f.calls++
+	f.seenPrompts = append(f.seenPrompts, req.User)
+	cites := f.citePerCall[f.calls]
+	text := "SYNTHESIS:\nsynthesis-" + itoa(f.calls) + " " + cites + "\n\nNEXT_QUERY:\nnext-" + itoa(f.calls) + "\n"
+	return llmclient.ChatResponse{Text: text, TraceID: uuid.Nil}, nil
+}
+
+// fiveHitAdapters returns 5 hits per Search so the test can vary which
+// indices the LLM cites.
+type fiveHitAdapters struct{}
+
+func (fiveHitAdapters) Has(_ string) bool { return true }
+
+func (fiveHitAdapters) Search(_ context.Context, _ string, query string, _ int) ([]searchcore.AdapterHit, error) {
+	out := make([]searchcore.AdapterHit, 5)
+	for i := 0; i < 5; i++ {
+		out[i] = searchcore.AdapterHit{
+			URL:     "https://example.com/" + itoa(i+1) + "/" + query,
+			Title:   "hit-" + itoa(i+1),
+			Snippet: "snippet-" + itoa(i+1) + " for " + query,
+			Trust:   0.5,
+		}
+	}
+	return out, nil
+}
+
+func (fiveHitAdapters) Fetch(_ context.Context, _ string, _ string) (searchcore.AdapterContent, error) {
+	return searchcore.AdapterContent{}, nil
+}
+
+// TestIterativeRefinement_OrphansCaptured: iter 1 cites only [1] and [3]
+// out of 5 fresh hits. Hits 2, 4, 5 should become orphans tagged
+// captured_in_iter=0.
+func TestIterativeRefinement_OrphansCaptured(t *testing.T) {
+	memSink := sink.New()
+	llm := &citingLLM{citePerCall: map[int]string{1: "[1] [3]"}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdapters{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 3}, // → iterations = 1
+	}
+
+	_, err := IterativeRefinement{}.Run(context.Background(), in, deps)
+	if err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+
+	if got := len(memSink.Orphans); got != 3 {
+		t.Fatalf("orphans = %d, want 3 (hits 2,4,5)", got)
+	}
+	gotURLs := map[string]bool{}
+	for _, o := range memSink.Orphans {
+		if o.CapturedInIter != 0 {
+			t.Errorf("orphan captured_in_iter = %d, want 0", o.CapturedInIter)
+		}
+		gotURLs[o.Hit.URL] = true
+	}
+	for _, wantTail := range []string{"/2/q", "/4/q", "/5/q"} {
+		found := false
+		for u := range gotURLs {
+			if strings.HasSuffix(u, wantTail) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing orphan with URL suffix %q; got %v", wantTail, gotURLs)
+		}
+	}
+}
+
+// TestIterativeRefinement_OrphanResurrection: iter 1 cites only [1], so
+// hits 2..5 carry forward. Iter 2 cites [O1] (resurrecting the first
+// carried orphan) and [3] (a new fresh hit). MarkResurrected must stamp
+// the iter-1 orphan whose hit corresponds to carry position 1.
+func TestIterativeRefinement_OrphanResurrection(t *testing.T) {
+	memSink := sink.New()
+	llm := &citingLLM{citePerCall: map[int]string{
+		1: "[1]",     // cite hit 1; carry [2,3,4,5] forward as orphans
+		2: "[O1] [3]", // resurrect orphan 1 (URL ending /2/q) + cite fresh hit 3
+	}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdapters{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 6}, // → iterations = 2
+	}
+
+	_, err := IterativeRefinement{}.Run(context.Background(), in, deps)
+	if err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+
+	// Iter 1 captured 4 orphans (hits 2,3,4,5). Iter 2 captures 4 more
+	// (hits 1,2,4,5 — fresh hit 3 was cited). Total 8.
+	if got := len(memSink.Orphans); got != 8 {
+		t.Fatalf("total orphans = %d, want 8", got)
+	}
+
+	// The iter-1 orphan whose URL suffix is /2/q (carry position 1, the
+	// hit at index 2 in iter 1's fresh hits) should be resurrected with
+	// stamp = 1 (iter index of the resurrecting call, 0-based).
+	var resurrected []searchcore.OrphanRow
+	for _, o := range memSink.Orphans {
+		if o.ResurrectedInIter != nil {
+			resurrected = append(resurrected, o)
+		}
+	}
+	if got := len(resurrected); got != 1 {
+		t.Fatalf("resurrected count = %d, want 1", got)
+	}
+	if r := *resurrected[0].ResurrectedInIter; r != 1 {
+		t.Errorf("resurrected_in_iter = %d, want 1", r)
+	}
+	if got := resurrected[0].Hit.URL; !strings.HasSuffix(got, "/2/q") {
+		t.Errorf("resurrected hit URL = %q, want suffix /2/q", got)
+	}
+	if r := resurrected[0].CapturedInIter; r != 0 {
+		t.Errorf("resurrected captured_in_iter = %d, want 0", r)
+	}
+}
+
+// TestIterativeRefinement_OrphanPromptInjection: iter 2's prompt must
+// contain the labelled orphan section with [O1]..[Ok] entries derived
+// from iter 1's uncited hits.
+func TestIterativeRefinement_OrphanPromptInjection(t *testing.T) {
+	memSink := sink.New()
+	llm := &citingLLM{citePerCall: map[int]string{
+		1: "[1]", // 4 orphans carry forward
+		2: "[1]", // doesn't matter; we're checking iter-2's prompt
+	}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdapters{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 6}, // → iterations = 2
+	}
+
+	_, err := IterativeRefinement{}.Run(context.Background(), in, deps)
+	if err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+
+	if got := len(llm.seenPrompts); got != 2 {
+		t.Fatalf("seenPrompts = %d, want 2", got)
+	}
+	iter2Prompt := llm.seenPrompts[1]
+	if !strings.Contains(iter2Prompt, "Previously considered but unused") {
+		t.Errorf("iter-2 prompt missing orphan section header; got: %s", iter2Prompt)
+	}
+	// Expect [O1], [O2], [O3], [O4] from iter 1's 4 uncited hits.
+	for i := 1; i <= 4; i++ {
+		marker := "[O" + itoa(i) + "]"
+		if !strings.Contains(iter2Prompt, marker) {
+			t.Errorf("iter-2 prompt missing %s", marker)
+		}
+	}
+	// Iter-1 prompt MUST NOT contain the orphan section (no priors yet).
+	if strings.Contains(llm.seenPrompts[0], "Previously considered but unused") {
+		t.Errorf("iter-1 prompt unexpectedly contains orphan section")
+	}
+}
+
+// TestParseCitedIndices covers the citation regex's tolerated forms.
+func TestParseCitedIndices(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string // sorted-ish set membership
+	}{
+		{"none here", nil},
+		{"text [1] more [2]", []string{"1", "2"}},
+		{"[1, 3]", []string{"1", "3"}},
+		{"[1,3] and [O2]", []string{"1", "3", "O2"}},
+		{"lowercase [o2]", []string{"O2"}},
+		{"junk [abc] valid [4]", []string{"4"}},
+		{"multi-digit [12] [O34]", []string{"12", "O34"}},
+		{"[1] [1] dedupe", []string{"1"}},
+	}
+	for _, c := range cases {
+		got := parseCitedIndices(c.in)
+		if len(got) != len(c.want) {
+			t.Errorf("%q: got %d entries (%v), want %d (%v)", c.in, len(got), got, len(c.want), c.want)
+			continue
+		}
+		for _, w := range c.want {
+			if _, ok := got[w]; !ok {
+				t.Errorf("%q: missing %q in %v", c.in, w, got)
+			}
+		}
+	}
+}
+
+// TestIterativeRefinement_OrphanCarryCap runs the default 4 iterations
+// with zero citations and 5 hits per call. Per-iter carry growth: 0 → 5
+// → 10 → 15 (capped to 12) → 17 (capped to 12). Iter 4's prompt should
+// show exactly 12 orphan markers — the cap is honored, oldest dropped
+// first. (Budget.MaxAdapterCalls only clamps iterations down, never up,
+// so 4 is the natural maximum here.)
+func TestIterativeRefinement_OrphanCarryCap(t *testing.T) {
+	memSink := sink.New()
+	llm := &citingLLM{citePerCall: map[int]string{}} // no citations ever
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdapters{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+	}
+
+	_, err := IterativeRefinement{}.Run(context.Background(), in, deps)
+	if err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+
+	// Per-iter capture is uncapped (every uncited hit gets persisted) —
+	// 5 hits × 4 iters = 20 orphan rows total.
+	if got := len(memSink.Orphans); got != 20 {
+		t.Errorf("total orphans = %d, want 20", got)
+	}
+
+	// The carry cap only affects what gets injected into the next iter's
+	// prompt. Iter 4's prompt should show exactly 12 [O*] markers.
+	if got := len(llm.seenPrompts); got != 4 {
+		t.Fatalf("seenPrompts = %d, want 4", got)
+	}
+	finalPrompt := llm.seenPrompts[3]
+	orphanMarkers := 0
+	for i := 1; i <= 30; i++ {
+		if strings.Contains(finalPrompt, "[O"+itoa(i)+"]") {
+			orphanMarkers++
+		}
+	}
+	if orphanMarkers != 12 {
+		t.Errorf("orphan markers in final prompt = %d, want 12 (cap)", orphanMarkers)
+	}
 }

@@ -29,9 +29,11 @@ type WriteClaimBatchDeps struct {
 // replay), so strategies can update their running totals accurately
 // even when Temporal redelivers the activity.
 type WriteClaimBatchOutput struct {
-	InsertedClaims   int
-	InsertedEvidence int
-	InsertedEdges    int
+	InsertedClaims       int
+	InsertedEvidence     int
+	InsertedEdges        int
+	InsertedOrphans      int
+	ResurrectionsApplied int
 }
 
 // WriteClaimBatch INSERTs a batch of claims, evidence rows, and claim
@@ -47,7 +49,8 @@ type WriteClaimBatchOutput struct {
 // edges (FKs → src_claim_id / dst_claim_id). The whole batch is one
 // transaction, so partial-write failures are impossible.
 func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch) (WriteClaimBatchOutput, error) {
-	if len(b.Claims) == 0 && len(b.Evidence) == 0 && len(b.Edges) == 0 {
+	if len(b.Claims) == 0 && len(b.Evidence) == 0 && len(b.Edges) == 0 &&
+		len(b.Orphans) == 0 && len(b.Resurrections) == 0 {
 		return WriteClaimBatchOutput{}, nil
 	}
 	tx, err := d.Pool.Begin(ctx)
@@ -94,6 +97,33 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			return WriteClaimBatchOutput{}, err
 		}
 		out.InsertedEdges += int(ct.RowsAffected())
+	}
+	for _, o := range b.Orphans {
+		ct, err := tx.Exec(ctx, `
+			INSERT INTO evo.research_orphans
+				(id, run_id, question_id, strategy_id, captured_in_iter,
+				 hit_url, hit_title, hit_snippet, hit_trust, resurrected_in_iter)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+			ON CONFLICT (id) DO NOTHING`,
+			o.ID, o.RunID, o.QuestionID, o.StrategyID, o.CapturedInIter,
+			o.Hit.URL, o.Hit.Title, o.Hit.Snippet, o.Hit.Trust, o.ResurrectedInIter)
+		if err != nil {
+			return WriteClaimBatchOutput{}, err
+		}
+		out.InsertedOrphans += int(ct.RowsAffected())
+	}
+	for _, r := range b.Resurrections {
+		ct, err := tx.Exec(ctx, `
+			UPDATE evo.research_orphans
+			SET resurrected_in_iter = $1
+			WHERE run_id = $2 AND question_id = $3
+			  AND hit_url = ANY($4)
+			  AND resurrected_in_iter IS NULL`,
+			r.Iter, r.RunID, r.QuestionID, r.HitURLs)
+		if err != nil {
+			return WriteClaimBatchOutput{}, err
+		}
+		out.ResurrectionsApplied += int(ct.RowsAffected())
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return WriteClaimBatchOutput{}, err

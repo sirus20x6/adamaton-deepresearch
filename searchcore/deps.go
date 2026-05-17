@@ -77,6 +77,14 @@ type ClaimSink interface {
 	EmitClaim(ctx context.Context, c Claim) (uuid.UUID, error)
 	EmitEvidence(ctx context.Context, e Evidence) (uuid.UUID, error)
 	EmitEdge(ctx context.Context, e ClaimEdge) error
+	// PersistOrphans records hit-level orphans for the TGS-RAG Channel 2
+	// audit trail. See OrphanRow. Empty input is a no-op.
+	PersistOrphans(ctx context.Context, rows []OrphanRow) error
+	// MarkResurrected stamps resurrected_in_iter on existing orphan rows
+	// that match (run, question, hit_url) and currently have a NULL stamp.
+	// Empty hitURLs is a no-op. Idempotent under Temporal retry: only the
+	// first stamp wins (WHERE resurrected_in_iter IS NULL).
+	MarkResurrected(ctx context.Context, runID, questionID uuid.UUID, hitURLs []string, iter int) error
 	Flush(ctx context.Context) error
 }
 

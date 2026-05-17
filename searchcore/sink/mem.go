@@ -21,6 +21,7 @@ type MemSink struct {
 	Claims   []searchcore.Claim
 	Evidence []searchcore.Evidence
 	Edges    []searchcore.ClaimEdge
+	Orphans  []searchcore.OrphanRow
 	Flushes  int
 }
 
@@ -53,6 +54,48 @@ func (s *MemSink) EmitEdge(_ context.Context, e searchcore.ClaimEdge) error {
 		e.ID = uuid.New()
 	}
 	s.Edges = append(s.Edges, e)
+	return nil
+}
+
+func (s *MemSink) PersistOrphans(_ context.Context, rows []searchcore.OrphanRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range rows {
+		if r.ID == uuid.Nil {
+			r.ID = uuid.New()
+		}
+		s.Orphans = append(s.Orphans, r)
+	}
+	return nil
+}
+
+func (s *MemSink) MarkResurrected(_ context.Context, runID, questionID uuid.UUID, hitURLs []string, iter int) error {
+	if len(hitURLs) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(hitURLs))
+	for _, u := range hitURLs {
+		set[u] = struct{}{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Orphans {
+		o := &s.Orphans[i]
+		if o.RunID != runID || o.QuestionID != questionID {
+			continue
+		}
+		if o.ResurrectedInIter != nil {
+			continue
+		}
+		if _, hit := set[o.Hit.URL]; !hit {
+			continue
+		}
+		v := iter
+		o.ResurrectedInIter = &v
+	}
 	return nil
 }
 

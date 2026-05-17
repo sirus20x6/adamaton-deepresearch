@@ -8,11 +8,23 @@ package strategies
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sirus20x6/adamaton-core/llmclient"
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
 )
+
+// orphanCarryCap bounds how many carried-forward orphans get injected
+// into the next iter's prompt. Without a cap, a 4-iter run with 8 hits
+// each and zero citations would dump 32 entries into iter 4's prompt.
+// 12 is roughly one extra adapter call's worth of context — keeps the
+// prompt readable without dropping recent orphans on the floor.
+const orphanCarryCap = 12
+
+// citationRE matches the [N] / [O*] / [N, O2] citation forms the
+// iterative_refinement prompt asks the LLM to emit.
+var citationRE = regexp.MustCompile(`\[([^\]]+)\]`)
 
 // IterativeRefinement is the LDR strategy of the same name: ask the LLM to
 // refine the query, search, summarize, repeat until the budget runs out or
@@ -47,6 +59,11 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 		sourcesUsed    []searchcore.SourceUsage
 	)
 
+	// orphanCarry holds hits the LLM didn't cite in prior iters; they get
+	// re-injected into the next iter's prompt under [O*] labels. TGS-RAG
+	// Channel 2 "Memory-based Orphan Bridging" (arxiv 2605.05643).
+	var orphanCarry []searchcore.AdapterHit
+
 	currentQuery := in.Question
 
 	for iter := 0; iter < iterations; iter++ {
@@ -67,7 +84,8 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 			NHits: len(hits), AvgTrust: 0.4,
 		})
 
-		// 2. Build a summarization prompt with the running summary + new hits.
+		// 2. Build a summarization prompt with the running summary + new hits,
+		// optionally prefixed with carried-forward orphans from prior iters.
 		var b strings.Builder
 		b.WriteString("Original question: ")
 		b.WriteString(in.Question)
@@ -78,11 +96,17 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 			b.WriteString(runningSummary)
 			b.WriteString("\n")
 		}
-		b.WriteString("\nNew search results:\n")
+		if len(orphanCarry) > 0 {
+			b.WriteString("\nPreviously considered but unused — reconsider only if relevant to NEW evidence:\n")
+			for i, h := range orphanCarry {
+				fmt.Fprintf(&b, "[O%d] %s — %s\n%s\n\n", i+1, h.Title, h.URL, h.Snippet)
+			}
+		}
+		b.WriteString("\nFresh evidence from this iteration:\n")
 		for i, h := range hits {
 			fmt.Fprintf(&b, "[%d] %s — %s\n%s\n\n", i+1, h.Title, h.URL, h.Snippet)
 		}
-		b.WriteString("\nProduce: (a) one paragraph that updates the running synthesis using these results, (b) one follow-up search query that would close the largest remaining gap. Format:\n\nSYNTHESIS:\n<text>\n\nNEXT_QUERY:\n<query>\n")
+		b.WriteString("\nProduce:\n(a) one paragraph that updates the running synthesis using these results,\n(b) one follow-up search query that would close the largest remaining gap.\n\nEvery claim in SYNTHESIS and NEXT_QUERY MUST cite the hit(s) it draws on, using [N] for fresh hits or [O*] for previously-considered orphans. Uncited fresh hits will be carried forward as orphans for later iterations to reconsider.\n\nFormat:\n\nSYNTHESIS:\n<text>\n\nNEXT_QUERY:\n<query>\n")
 
 		// 3. Ask the LLM.
 		resp, err := deps.LLM.Complete(ctx, llmclient.ChatRequest{
@@ -101,6 +125,56 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 		if nextQ != "" {
 			currentQuery = nextQ
 		}
+
+		// 4b. Compute orphans + resurrections for this iter from the
+		// citations the LLM emitted in synth + nextQ. Hits not cited get
+		// captured as orphans; orphans the LLM resurrected get stamped.
+		cited := parseCitedIndices(synth + "\n" + nextQ)
+		var newOrphans []searchcore.OrphanRow
+		for i, h := range hits {
+			if _, ok := cited[fmt.Sprintf("%d", i+1)]; ok {
+				continue
+			}
+			newOrphans = append(newOrphans, searchcore.OrphanRow{
+				RunID:          in.RunID,
+				QuestionID:     in.QuestionID,
+				StrategyID:     "iterative_refinement",
+				CapturedInIter: iter,
+				Hit:            h,
+			})
+		}
+		var resurrectedURLs []string
+		for i, h := range orphanCarry {
+			if _, ok := cited[fmt.Sprintf("O%d", i+1)]; ok {
+				resurrectedURLs = append(resurrectedURLs, h.URL)
+			}
+		}
+		if len(newOrphans) > 0 {
+			if err := deps.Sink.PersistOrphans(ctx, newOrphans); err != nil && deps.Logger != nil {
+				deps.Logger.WithField("iter", iter).Warn("persist orphans failed", "err", err.Error())
+			}
+		}
+		if len(resurrectedURLs) > 0 {
+			if err := deps.Sink.MarkResurrected(ctx, in.RunID, in.QuestionID, resurrectedURLs, iter); err != nil && deps.Logger != nil {
+				deps.Logger.WithField("iter", iter).Warn("mark resurrected failed", "err", err.Error())
+			}
+		}
+		// Update orphanCarry for the next iter: drop resurrected orphans,
+		// append the new ones, then cap at orphanCarryCap (oldest first).
+		var nextCarry []searchcore.AdapterHit
+		for i, h := range orphanCarry {
+			if _, ok := cited[fmt.Sprintf("O%d", i+1)]; ok {
+				continue
+			}
+			nextCarry = append(nextCarry, h)
+		}
+		for _, o := range newOrphans {
+			nextCarry = append(nextCarry, o.Hit)
+		}
+		if len(nextCarry) > orphanCarryCap {
+			nextCarry = nextCarry[len(nextCarry)-orphanCarryCap:]
+		}
+		orphanCarry = nextCarry
 
 		// 5. Emit one claim per iteration capturing the synthesis state.
 		traceID := resp.TraceID
@@ -166,6 +240,50 @@ func sectionAfter(s, tag string) string {
 		return ""
 	}
 	return s[i+len(tag):]
+}
+
+// parseCitedIndices extracts the set of [N] / [O*] citation tokens from
+// an LLM response. Returns a set keyed by the normalized index string
+// — "1", "12", "O3" — so callers can probe with the same string they'd
+// emit during prompt construction.
+//
+// Tolerant of comma-separated multi-citations ("[1, 3]"), case ("[o2]"),
+// and stray whitespace. Tokens that aren't \d+ or O\d+ are dropped.
+func parseCitedIndices(s string) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, m := range citationRE.FindAllStringSubmatch(s, -1) {
+		for _, raw := range strings.Split(m[1], ",") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			digits := raw
+			isOrphan := false
+			if c := raw[0]; c == 'O' || c == 'o' {
+				digits = raw[1:]
+				isOrphan = true
+			}
+			if digits == "" {
+				continue
+			}
+			allDigits := true
+			for _, c := range digits {
+				if c < '0' || c > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if !allDigits {
+				continue
+			}
+			if isOrphan {
+				out["O"+digits] = struct{}{}
+			} else {
+				out[digits] = struct{}{}
+			}
+		}
+	}
+	return out
 }
 
 func init() {
