@@ -71,7 +71,13 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 			return searchcore.Output{Summary: runningSummary, StoppedReason: "ctx_done"}, err
 		}
 
-		// 1. Search via the primary adapter (searxng).
+		// 1. Search via the primary adapter (searxng), plus r2g if it's
+		// registered. r2g hits are prepended so they index as [1..K] —
+		// curated corpus chunks deserve LLM-attention priority over web
+		// snippets. This is where TGS-RAG Channel 1 (r2g's vote-aware
+		// retrieval) composes with Channel 2 (this strategy's orphan
+		// bridging): r2g hits and searxng hits are treated identically
+		// by the orphan/citation pipeline below.
 		hits, err := deps.Adapters.Search(ctx, "searxng", currentQuery, 8)
 		if err != nil {
 			if deps.Logger != nil {
@@ -83,6 +89,20 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 			SourceID: "searxng", AdapterID: "searxng",
 			NHits: len(hits), AvgTrust: 0.4,
 		})
+		if deps.Adapters.Has("r2g") {
+			r2gHits, err := deps.Adapters.Search(ctx, "r2g", currentQuery, 5)
+			if err != nil {
+				if deps.Logger != nil {
+					deps.Logger.WithField("iter", iter).Warn("r2g error, continuing", "err", err.Error())
+				}
+			} else if len(r2gHits) > 0 {
+				hits = append(r2gHits, hits...)
+				sourcesUsed = append(sourcesUsed, searchcore.SourceUsage{
+					SourceID: "r2g", AdapterID: "r2g",
+					NHits: len(r2gHits), AvgTrust: 0.7,
+				})
+			}
+		}
 
 		// 2. Build a summarization prompt with the running summary + new hits,
 		// optionally prefixed with carried-forward orphans from prior iters.

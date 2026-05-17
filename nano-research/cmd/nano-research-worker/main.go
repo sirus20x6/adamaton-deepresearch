@@ -268,13 +268,24 @@ func run() error {
 	// Phase B: searchcore adapter + claim-batch activities. The adapter set
 	// is wired from env-configured constructors; SEARXNG_URL is the primary
 	// knob, the others are stateless (arXiv / GitHub anon / govstats).
+	// R2G_URL is optional — when set, strategies that consult both adapters
+	// (IterativeRefinement, IterDrag) get TGS-RAG Channel 1 / Channel 2
+	// composition: curated chunks from r2g sit alongside web breadth.
 	searxngURL := envOr("SEARXNG_URL", "http://searxng:8080")
-	adapterSet := sources.NewSet(
+	r2gURL := os.Getenv("R2G_URL")
+	adapters := []sources.Adapter{
 		sources.NewSearxNG(searxngURL),
 		sources.NewArXiv(),
 		sources.NewGitHub(),
 		sources.NewGovStats(),
-	)
+	}
+	if r2gURL != "" {
+		adapters = append(adapters, sources.NewR2G(r2gURL))
+		logger.WithField("r2g_url", r2gURL).Info("r2g adapter registered; TGS-RAG channels composed in searchcore strategies")
+	} else {
+		logger.Info("R2G_URL unset; searchcore strategies run web-only (TGS-RAG Channel 1↔2 composition disabled)")
+	}
+	adapterSet := sources.NewSet(adapters...)
 	adapterDeps := &searchcoreact.AdapterDeps{Set: adapterSet}
 	writeClaimDeps := &searchcoreact.WriteClaimBatchDeps{Pool: pool}
 	w.RegisterActivityWithOptions(adapterDeps.AdapterSearch,

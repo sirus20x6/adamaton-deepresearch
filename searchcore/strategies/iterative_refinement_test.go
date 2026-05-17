@@ -28,9 +28,11 @@ func (f *fakeLLM) Complete(_ context.Context, _ llmclient.ChatRequest) (llmclien
 
 // fakeAdapters returns 2 hits per Search regardless of adapter/query. Fetch
 // isn't exercised by iterative_refinement so it returns an empty Content.
+// Has reports only searxng so the r2g composition branch in Run() stays
+// inert in tests that don't explicitly opt into it.
 type fakeAdapters struct{}
 
-func (fakeAdapters) Has(_ string) bool { return true }
+func (fakeAdapters) Has(id string) bool { return id == "searxng" }
 
 func (fakeAdapters) Search(_ context.Context, adapterID, query string, n int) ([]searchcore.AdapterHit, error) {
 	return []searchcore.AdapterHit{
@@ -198,10 +200,11 @@ func (f *citingLLM) Complete(_ context.Context, req llmclient.ChatRequest) (llmc
 }
 
 // fiveHitAdapters returns 5 hits per Search so the test can vary which
-// indices the LLM cites.
+// indices the LLM cites. Has reports only searxng — the r2g composition
+// path is exercised by its own dedicated fixture.
 type fiveHitAdapters struct{}
 
-func (fiveHitAdapters) Has(_ string) bool { return true }
+func (fiveHitAdapters) Has(id string) bool { return id == "searxng" }
 
 func (fiveHitAdapters) Search(_ context.Context, _ string, query string, _ int) ([]searchcore.AdapterHit, error) {
 	out := make([]searchcore.AdapterHit, 5)
@@ -380,6 +383,85 @@ func TestParseCitedIndices(t *testing.T) {
 				t.Errorf("%q: missing %q in %v", c.in, w, got)
 			}
 		}
+	}
+}
+
+// dualSourceAdapters reports both searxng and r2g as available. Search
+// returns 2 hits with adapter-tagged URLs so the test can pin which
+// source each AdapterHit came from.
+type dualSourceAdapters struct{}
+
+func (dualSourceAdapters) Has(id string) bool { return id == "searxng" || id == "r2g" }
+
+func (dualSourceAdapters) Search(_ context.Context, adapterID, query string, _ int) ([]searchcore.AdapterHit, error) {
+	prefix := adapterID
+	return []searchcore.AdapterHit{
+		{URL: "https://" + prefix + ".example/1?q=" + query, Title: prefix + "-hit-1", Snippet: prefix + " snippet 1 for " + query, Trust: 0.5},
+		{URL: "https://" + prefix + ".example/2?q=" + query, Title: prefix + "-hit-2", Snippet: prefix + " snippet 2 for " + query, Trust: 0.5},
+	}, nil
+}
+
+func (dualSourceAdapters) Fetch(_ context.Context, _, _ string) (searchcore.AdapterContent, error) {
+	return searchcore.AdapterContent{}, nil
+}
+
+// TestIterativeRefinement_R2GComposition: when r2g is available, hits
+// from BOTH adapters reach the LLM prompt with r2g prepended (so r2g
+// chunks take the [1..K] indices). Orphan/resurrection tracking treats
+// the two sources identically — TGS-RAG Channel 1 (inside r2g) and
+// Channel 2 (this strategy) compose without special-casing the source.
+func TestIterativeRefinement_R2GComposition(t *testing.T) {
+	memSink := sink.New()
+	llm := &citingLLM{citePerCall: map[int]string{
+		1: "[1]", // cite the first hit (which will be an r2g hit after prepending)
+	}}
+	deps := searchcore.Deps{LLM: llm, Adapters: dualSourceAdapters{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 3}, // → iterations = 1
+	}
+
+	out, err := IterativeRefinement{}.Run(context.Background(), in, deps)
+	if err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+
+	// SourcesUsed should record both adapters this iter.
+	if got := len(out.SourcesUsed); got != 2 {
+		t.Fatalf("len(SourcesUsed) = %d, want 2 (searxng + r2g)", got)
+	}
+	sourceIDs := map[string]bool{}
+	for _, s := range out.SourcesUsed {
+		sourceIDs[s.SourceID] = true
+	}
+	if !sourceIDs["searxng"] || !sourceIDs["r2g"] {
+		t.Errorf("SourcesUsed missing searxng or r2g: %v", sourceIDs)
+	}
+
+	// 4 hits total this iter (2 searxng + 2 r2g). LLM cited [1] only.
+	// r2g hits are prepended → [1] = first r2g hit. So orphans should be
+	// hits 2, 3, 4 — the second r2g hit and both searxng hits.
+	if got := len(memSink.Orphans); got != 3 {
+		t.Fatalf("orphans = %d, want 3", got)
+	}
+	// The single iter's claim should have NSources = 4 (both sources).
+	if got := memSink.Claims[0].NSources; got != 4 {
+		t.Errorf("Claim.NSources = %d, want 4", got)
+	}
+
+	// Iter 1's prompt must show r2g hits at [1] [2] and searxng at [3] [4].
+	prompt := llm.seenPrompts[0]
+	r2g1Idx := strings.Index(prompt, "[1] r2g-hit-1")
+	searxng1Idx := strings.Index(prompt, "[3] searxng-hit-1")
+	if r2g1Idx < 0 {
+		t.Errorf("prompt missing '[1] r2g-hit-1'")
+	}
+	if searxng1Idx < 0 {
+		t.Errorf("prompt missing '[3] searxng-hit-1'")
+	}
+	if r2g1Idx >= 0 && searxng1Idx >= 0 && r2g1Idx > searxng1Idx {
+		t.Errorf("r2g hits should come before searxng hits (r2g at %d, searxng at %d)", r2g1Idx, searxng1Idx)
 	}
 }
 
