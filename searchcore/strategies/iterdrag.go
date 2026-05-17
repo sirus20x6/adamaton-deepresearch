@@ -51,13 +51,19 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 	}
 
 	var (
-		claimIDs       []uuid.UUID
-		sourcesUsed    []searchcore.SourceUsage
-		runningSynth   string
-		chainQA        []qaStep // (question, answer) pairs for the final synthesis
-		prevClaimID    uuid.UUID
-		havePrev       bool
-		hitsCount      int
+		claimIDs     []uuid.UUID
+		sourcesUsed  []searchcore.SourceUsage
+		runningSynth string
+		chainQA      []qaStep // (question, answer) pairs for the final synthesis
+		prevClaimID  uuid.UUID
+		havePrev     bool
+		hitsCount    int
+		// orphanCarry holds hits the LLM didn't cite in prior sub-question
+		// answers; they get re-injected into the next sub-question's prompt
+		// under [O*] labels. TGS-RAG Channel 2 (arxiv 2605.05643). Orphans
+		// can resurrect across sub-questions — multi-hop reasoning's whole
+		// point is that evidence from question A may matter for question B.
+		orphanCarry []searchcore.AdapterHit
 	)
 
 	// Iter 0: root question → search → LLM answer → emit root claim.
@@ -96,9 +102,9 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 		})
 		hitsCount += len(hits)
 
-		// Ask the LLM to answer the current sub-question grounded in the hits
-		// and the running synthesis.
-		answer, traceID, err := s.answerSubQuestion(ctx, deps, in.Question, currentQuestion, runningSynth, hits)
+		// Ask the LLM to answer the current sub-question grounded in the hits,
+		// the running synthesis, and any carried orphans from prior iters.
+		answer, cited, traceID, err := s.answerSubQuestion(ctx, deps, in.Question, currentQuestion, runningSynth, hits, orphanCarry)
 		if err != nil {
 			return searchcore.Output{Summary: runningSynth, StoppedReason: "llm_error"}, fmt.Errorf("iter %d answer: %w", iter, err)
 		}
@@ -107,6 +113,54 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 			// iteration can try a different sub-question.
 			continue
 		}
+
+		// Orphan bridging: hits not cited become this iter's orphan capture;
+		// carried orphans cited via [O*] get stamped resurrected_in_iter.
+		var newOrphans []searchcore.OrphanRow
+		for i, h := range hits {
+			if _, ok := cited[fmt.Sprintf("%d", i+1)]; ok {
+				continue
+			}
+			newOrphans = append(newOrphans, searchcore.OrphanRow{
+				RunID:          in.RunID,
+				QuestionID:     in.QuestionID,
+				StrategyID:     "iterdrag",
+				CapturedInIter: iter,
+				Hit:            h,
+			})
+		}
+		var resurrectedURLs []string
+		for i, h := range orphanCarry {
+			if _, ok := cited[fmt.Sprintf("O%d", i+1)]; ok {
+				resurrectedURLs = append(resurrectedURLs, h.URL)
+			}
+		}
+		if len(newOrphans) > 0 {
+			if err := deps.Sink.PersistOrphans(ctx, newOrphans); err != nil && deps.Logger != nil {
+				deps.Logger.WithField("iter", iter).Warn("persist orphans failed", "err", err.Error())
+			}
+		}
+		if len(resurrectedURLs) > 0 {
+			if err := deps.Sink.MarkResurrected(ctx, in.RunID, in.QuestionID, resurrectedURLs, iter); err != nil && deps.Logger != nil {
+				deps.Logger.WithField("iter", iter).Warn("mark resurrected failed", "err", err.Error())
+			}
+		}
+		// Update orphanCarry for the next sub-question: drop resurrected,
+		// append new, cap at orphanCarryCap (oldest first).
+		var nextCarry []searchcore.AdapterHit
+		for i, h := range orphanCarry {
+			if _, ok := cited[fmt.Sprintf("O%d", i+1)]; ok {
+				continue
+			}
+			nextCarry = append(nextCarry, h)
+		}
+		for _, o := range newOrphans {
+			nextCarry = append(nextCarry, o.Hit)
+		}
+		if len(nextCarry) > orphanCarryCap {
+			nextCarry = nextCarry[len(nextCarry)-orphanCarryCap:]
+		}
+		orphanCarry = nextCarry
 
 		// Emit the Claim for this step. Mode propagates from input — root is
 		// typically ModeFresh; planner-driven leaves arrive as ModeLeaf.
@@ -208,12 +262,15 @@ func (s IterDrag) nextSubQuestion(ctx context.Context, deps searchcore.Deps, ori
 }
 
 // answerSubQuestion asks the LLM to answer the current sub-question grounded
-// in (a) the running synthesis and (b) the new search hits. Returns the
-// answer text and the trace ID for claim attribution.
+// in (a) the running synthesis, (b) the new search hits, and (c) carried
+// orphans from prior iters. Returns the answer text, the set of cited [N] /
+// [O*] indices the LLM emitted, and the trace ID for claim attribution.
 func (s IterDrag) answerSubQuestion(
 	ctx context.Context, deps searchcore.Deps,
-	originalQ, subQ, runningSynth string, hits []searchcore.AdapterHit,
-) (string, uuid.UUID, error) {
+	originalQ, subQ, runningSynth string,
+	hits []searchcore.AdapterHit,
+	orphanCarry []searchcore.AdapterHit,
+) (string, map[string]struct{}, uuid.UUID, error) {
 	var b strings.Builder
 	b.WriteString("Original question: ")
 	b.WriteString(originalQ)
@@ -226,20 +283,28 @@ func (s IterDrag) answerSubQuestion(
 		b.WriteString(runningSynth)
 		b.WriteString("\n")
 	}
-	b.WriteString("\nNew search results:\n")
+	if len(orphanCarry) > 0 {
+		b.WriteString("\nPreviously considered but unused — reconsider only if relevant to the current sub-question:\n")
+		for i, h := range orphanCarry {
+			fmt.Fprintf(&b, "[O%d] %s — %s\n%s\n\n", i+1, h.Title, h.URL, h.Snippet)
+		}
+	}
+	b.WriteString("\nFresh evidence from this iteration:\n")
 	for i, h := range hits {
 		fmt.Fprintf(&b, "[%d] %s — %s\n%s\n\n", i+1, h.Title, h.URL, h.Snippet)
 	}
-	b.WriteString("\nAnswer the current sub-question in ONE paragraph, grounded strictly in the running synthesis and the new search results. Cite sources by bracketed number. Do not restate the question.\n")
+	b.WriteString("\nAnswer the current sub-question in ONE paragraph, grounded strictly in the running synthesis and the new search results. Cite sources via [N] for fresh hits or [O*] for previously-considered orphans. Uncited fresh hits will be carried forward for later sub-questions. Do not restate the question.\n")
 
 	resp, err := deps.LLM.Complete(ctx, llmclient.ChatRequest{
 		System: "You are a careful research assistant. Answer the current sub-question concisely; build on the running synthesis without contradicting it unless the new evidence requires it.",
 		User:   b.String(),
 	})
 	if err != nil {
-		return "", uuid.Nil, err
+		return "", nil, uuid.Nil, err
 	}
-	return strings.TrimSpace(resp.Text), resp.TraceID, nil
+	text := strings.TrimSpace(resp.Text)
+	cited := parseCitedIndices(text)
+	return text, cited, resp.TraceID, nil
 }
 
 // renderRunningSynth re-renders the chain into a compact transcript the next
