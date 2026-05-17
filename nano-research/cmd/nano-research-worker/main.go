@@ -25,9 +25,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
@@ -43,6 +45,15 @@ import (
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/internal/skillrae"
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/workflows"
+	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
+	searchcoreact "github.com/sirus20x6/adamaton-deepresearch/searchcore/activities"
+	"github.com/sirus20x6/adamaton-deepresearch/searchcore/sources"
+	searchcorewf "github.com/sirus20x6/adamaton-deepresearch/searchcore/workflows"
+
+	// Blank-import strategies so each package's init() registers its
+	// Strategy with searchcore.Registry. Lookup at startup confirms
+	// all 5 strategies were registered.
+	_ "github.com/sirus20x6/adamaton-deepresearch/searchcore/strategies"
 )
 
 func main() {
@@ -157,6 +168,26 @@ func run() error {
 	w.RegisterWorkflowWithOptions(workflows.StageReviewWorkflow, workflow.RegisterOptions{Name: workflows.WorkflowStageReview})
 	w.RegisterWorkflowWithOptions(workflows.StageRefineWorkflow, workflow.RegisterOptions{Name: workflows.WorkflowStageRefine})
 
+	// Phase A: optional DEEP_SEARCH stage between PLANNING and SETUP.
+	w.RegisterWorkflowWithOptions(workflows.StageDeepSearchWorkflow,
+		workflow.RegisterOptions{Name: workflows.WorkflowStageDeepSearch})
+
+	// Phase B: searchcore dispatcher + 5 per-strategy child workflows.
+	// Names must match PerStrategyWorkflowName(strategy.ID()) exactly,
+	// otherwise the dispatcher's ExecuteChildWorkflow lookup fails.
+	w.RegisterWorkflowWithOptions(searchcorewf.StrategyDispatchWorkflow,
+		workflow.RegisterOptions{Name: searchcorewf.WorkflowStrategyDispatch})
+	w.RegisterWorkflowWithOptions(searchcorewf.Strategy_IterativeRefinementWorkflow,
+		workflow.RegisterOptions{Name: "Strategy_IterativeRefinementWorkflow"})
+	w.RegisterWorkflowWithOptions(searchcorewf.Strategy_DualConfidenceWithRejectionWorkflow,
+		workflow.RegisterOptions{Name: "Strategy_DualConfidenceWithRejectionWorkflow"})
+	w.RegisterWorkflowWithOptions(searchcorewf.Strategy_EvidenceBasedV2Workflow,
+		workflow.RegisterOptions{Name: "Strategy_EvidenceBasedV2Workflow"})
+	w.RegisterWorkflowWithOptions(searchcorewf.Strategy_IterdragWorkflow,
+		workflow.RegisterOptions{Name: "Strategy_IterdragWorkflow"})
+	w.RegisterWorkflowWithOptions(searchcorewf.Strategy_ParallelConstrainedWorkflow,
+		workflow.RegisterOptions{Name: "Strategy_ParallelConstrainedWorkflow"})
+
 	// Activities.
 	runsDeps := &activities.RunsDeps{Pool: pool}
 	w.RegisterActivityWithOptions(runsDeps.MarkRunStatus, activity.RegisterOptions{Name: workflows.ActMarkRunStatus})
@@ -166,6 +197,8 @@ func run() error {
 
 	memDeps := &activities.MemoryDeps{Client: memClient}
 	w.RegisterActivityWithOptions(memDeps.QueryMemory, activity.RegisterOptions{Name: workflows.ActQueryMemory})
+	w.RegisterActivityWithOptions(memDeps.InsertMemory, activity.RegisterOptions{Name: workflows.ActInsertMemory})
+	w.RegisterActivityWithOptions(memDeps.QueryMemoryByEmbedding, activity.RegisterOptions{Name: workflows.ActQueryMemoryByEmbedding})
 
 	promptDeps := &activities.PromptDeps{}
 	w.RegisterActivityWithOptions(promptDeps.RenderPrompt, activity.RegisterOptions{Name: workflows.ActRenderPrompt})
@@ -216,6 +249,50 @@ func run() error {
 		PluginHostURL: envOr("PLUGIN_HOST_URL", "http://plugin-host:7375"),
 	}
 	w.RegisterActivityWithOptions(citationsDeps.CheckCitations, activity.RegisterOptions{Name: workflows.ActCheckCitations})
+
+	// Phase A: LDR deep-search activity. Bound to LDR_BASE_URL / LDR_API_KEY
+	// env. With LDR_BASE_URL unset the activity will fail at execution time —
+	// we warn but still register so DEEP_SEARCH workflows replay cleanly.
+	ldrBase := os.Getenv("LDR_BASE_URL")
+	ldrDeps := &activities.LDRDeepSearchDeps{
+		BaseURL:    ldrBase,
+		APIKey:     os.Getenv("LDR_API_KEY"),
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		Logger:     logger.WithField("activity", "LDRDeepSearch"),
+	}
+	w.RegisterActivityWithOptions(ldrDeps.LDRDeepSearch, activity.RegisterOptions{Name: workflows.ActLDRDeepSearch})
+	if ldrBase == "" {
+		logger.Warn("LDR_BASE_URL unset; DEEP_SEARCH stage with UseDeepSearch=true will fail")
+	}
+
+	// Phase B: searchcore adapter + claim-batch activities. The adapter set
+	// is wired from env-configured constructors; SEARXNG_URL is the primary
+	// knob, the others are stateless (arXiv / GitHub anon / govstats).
+	searxngURL := envOr("SEARXNG_URL", "http://searxng:8080")
+	adapterSet := sources.NewSet(
+		sources.NewSearxNG(searxngURL),
+		sources.NewArXiv(),
+		sources.NewGitHub(),
+		sources.NewGovStats(),
+	)
+	adapterDeps := &searchcoreact.AdapterDeps{Set: adapterSet}
+	writeClaimDeps := &searchcoreact.WriteClaimBatchDeps{Pool: pool}
+	w.RegisterActivityWithOptions(adapterDeps.AdapterSearch,
+		activity.RegisterOptions{Name: searchcoreact.ActAdapterSearch})
+	w.RegisterActivityWithOptions(adapterDeps.AdapterFetch,
+		activity.RegisterOptions{Name: searchcoreact.ActAdapterFetch})
+	w.RegisterActivityWithOptions(writeClaimDeps.WriteClaimBatch,
+		activity.RegisterOptions{Name: searchcoreact.ActWriteClaimBatch})
+
+	// Strategy registration sanity: the 5 strategies should be present
+	// via blank imports of searchcore/strategies. If init() didn't fire
+	// for some reason, log a clear warning — runtime dispatch will fail
+	// with "no strategy" otherwise.
+	strategyIDs := searchcore.IDs()
+	logger.WithField("strategies", strategyIDs).Info("searchcore strategies registered")
+	if len(strategyIDs) < 5 {
+		logger.WithField("count", len(strategyIDs)).Warn("fewer than 5 searchcore strategies registered; check strategies/ init()")
+	}
 
 	go func() {
 		<-ctx.Done()

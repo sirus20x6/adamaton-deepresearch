@@ -1,0 +1,4 @@
+# Stray binaries from `go build` at module root. Canonical builds land in
+# the per-cmd output directory or the umbrella's bin/.
+/nano-research-worker
+/deepsearch-bench
