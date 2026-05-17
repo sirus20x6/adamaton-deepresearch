@@ -233,3 +233,173 @@ func TestIterDragBudgetClamp(t *testing.T) {
 		t.Errorf("Edges = %d, want %d", got, want)
 	}
 }
+
+// iterdragCitingLLM is an LLM fixture that lets the test fully control
+// citation output per answer call. answerCites[N] is the citation suffix
+// appended to the N-th *answer* call (1-indexed). Next-question calls
+// always produce a deterministic follow-up.
+type iterdragCitingLLM struct {
+	calls        int
+	answerCites  map[int]string // 1-indexed by answer-call ordinal
+	seenPrompts  []string       // every User prompt the LLM has seen
+	answerCount  int            // counts answer calls only
+}
+
+func (f *iterdragCitingLLM) Complete(_ context.Context, req llmclient.ChatRequest) (llmclient.ChatResponse, error) {
+	f.calls++
+	f.seenPrompts = append(f.seenPrompts, req.User)
+	// IterDRAG control flow: call 1 = answer; calls 2,4,6,... = next-q; calls 3,5,7,... = answer.
+	isAnswer := f.calls == 1 || f.calls%2 == 1
+	if !isAnswer {
+		qi := f.calls/2 + 1
+		return llmclient.ChatResponse{Text: "sub-question " + itoa(qi) + " follow-up?", TraceID: uuid.Nil}, nil
+	}
+	f.answerCount++
+	cites := f.answerCites[f.answerCount]
+	return llmclient.ChatResponse{
+		Text:    "synthesis-" + itoa(f.answerCount) + " " + cites,
+		TraceID: uuid.Nil,
+	}, nil
+}
+
+// fiveHitAdaptersIterDrag returns 5 hits per Search so iterdrag orphan
+// tests have room to vary which indices are cited. Uses query in the URL
+// so multi-iter resurrection assertions can pin the right hit.
+type fiveHitAdaptersIterDrag struct{}
+
+func (fiveHitAdaptersIterDrag) Has(_ string) bool { return true }
+
+func (fiveHitAdaptersIterDrag) Search(_ context.Context, _, query string, _ int) ([]searchcore.AdapterHit, error) {
+	out := make([]searchcore.AdapterHit, 5)
+	for i := 0; i < 5; i++ {
+		out[i] = searchcore.AdapterHit{
+			URL:     "https://example.com/" + itoa(i+1) + "/" + query,
+			Title:   "hit-" + itoa(i+1),
+			Snippet: "snippet-" + itoa(i+1) + " for " + query,
+			Trust:   0.5,
+		}
+	}
+	return out, nil
+}
+
+func (fiveHitAdaptersIterDrag) Fetch(_ context.Context, _, _ string) (searchcore.AdapterContent, error) {
+	return searchcore.AdapterContent{}, nil
+}
+
+// TestIterDrag_OrphansCaptured: iter 0's root answer cites only [1] and
+// [3] out of 5 fresh hits. Hits 2, 4, 5 should be captured as orphans
+// tagged with strategy_id="iterdrag", captured_in_iter=0.
+func TestIterDrag_OrphansCaptured(t *testing.T) {
+	memSink := sink.New()
+	llm := &iterdragCitingLLM{answerCites: map[int]string{1: "[1] [3]"}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdaptersIterDrag{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 3}, // → iterations = 1 (root only)
+	}
+
+	if _, err := (IterDrag{}).Run(context.Background(), in, deps); err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+	if got := len(memSink.Orphans); got != 3 {
+		t.Fatalf("orphans = %d, want 3", got)
+	}
+	for _, o := range memSink.Orphans {
+		if o.StrategyID != "iterdrag" {
+			t.Errorf("orphan strategy_id = %q, want iterdrag", o.StrategyID)
+		}
+		if o.CapturedInIter != 0 {
+			t.Errorf("orphan captured_in_iter = %d, want 0", o.CapturedInIter)
+		}
+	}
+}
+
+// TestIterDrag_OrphanResurrectionAcrossSubQuestions: iter 0 cites only
+// [1]; carry the rest forward as orphans. Iter 1 (a different
+// sub-question) cites [O1] — resurrecting one of iter 0's orphans
+// despite the sub-question changing. This is the multi-hop case the
+// paper specifically targets.
+func TestIterDrag_OrphanResurrectionAcrossSubQuestions(t *testing.T) {
+	memSink := sink.New()
+	llm := &iterdragCitingLLM{answerCites: map[int]string{
+		1: "[1]",
+		2: "[O1] [2]",
+	}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdaptersIterDrag{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 6}, // → iterations = 2
+	}
+
+	if _, err := (IterDrag{}).Run(context.Background(), in, deps); err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+	// Iter 0 (root, query="q") captures hits 2,3,4,5 → 4 orphans.
+	// Iter 1 (sub-question 2, query is the follow-up text) captures hits
+	// 1,3,4,5 (since "[2]" cites fresh hit 2) → 4 more orphans. Total 8.
+	if got := len(memSink.Orphans); got != 8 {
+		t.Fatalf("total orphans = %d, want 8", got)
+	}
+	var resurrected []searchcore.OrphanRow
+	for _, o := range memSink.Orphans {
+		if o.ResurrectedInIter != nil {
+			resurrected = append(resurrected, o)
+		}
+	}
+	if got := len(resurrected); got != 1 {
+		t.Fatalf("resurrected count = %d, want 1", got)
+	}
+	if r := *resurrected[0].ResurrectedInIter; r != 1 {
+		t.Errorf("resurrected_in_iter = %d, want 1", r)
+	}
+	// Resurrected orphan was captured in iter 0 from the root query "q".
+	// orphanCarry order is the fresh-hits order minus the cited [1]:
+	// positions 1..4 are hits 2,3,4,5. [O1] means the first carry, hit 2.
+	if got := resurrected[0].Hit.URL; !strings.HasSuffix(got, "/2/q") {
+		t.Errorf("resurrected hit URL = %q, want suffix /2/q", got)
+	}
+	if got := resurrected[0].CapturedInIter; got != 0 {
+		t.Errorf("resurrected captured_in_iter = %d, want 0", got)
+	}
+}
+
+// TestIterDrag_OrphanPromptInjection: iter 1's answer prompt must show
+// the labelled orphan section with [O*] markers from iter 0's uncited
+// hits, and the iter 0 prompt must NOT have the section (no priors).
+func TestIterDrag_OrphanPromptInjection(t *testing.T) {
+	memSink := sink.New()
+	llm := &iterdragCitingLLM{answerCites: map[int]string{
+		1: "[1]", // 4 orphans carry from iter 0
+		2: "[1]",
+	}}
+	deps := searchcore.Deps{LLM: llm, Adapters: fiveHitAdaptersIterDrag{}, Sink: memSink}
+	in := searchcore.Input{
+		RunID: uuid.New(), QuestionID: uuid.New(),
+		Question: "q", Mode: searchcore.ModeFresh,
+		Budget: searchcore.Budget{MaxAdapterCalls: 6}, // → iterations = 2
+	}
+
+	if _, err := (IterDrag{}).Run(context.Background(), in, deps); err != nil {
+		t.Fatalf("Run err: %v", err)
+	}
+	// Prompts seen (in order): answer-0, next-q-1, answer-1.
+	if got := len(llm.seenPrompts); got != 3 {
+		t.Fatalf("seenPrompts = %d, want 3", got)
+	}
+	iter0Answer := llm.seenPrompts[0]
+	iter1Answer := llm.seenPrompts[2]
+
+	if strings.Contains(iter0Answer, "Previously considered but unused") {
+		t.Errorf("iter-0 answer prompt unexpectedly contains orphan section")
+	}
+	if !strings.Contains(iter1Answer, "Previously considered but unused") {
+		t.Errorf("iter-1 answer prompt missing orphan section header")
+	}
+	for i := 1; i <= 4; i++ {
+		if !strings.Contains(iter1Answer, "[O"+itoa(i)+"]") {
+			t.Errorf("iter-1 answer prompt missing [O%d]", i)
+		}
+	}
+}
