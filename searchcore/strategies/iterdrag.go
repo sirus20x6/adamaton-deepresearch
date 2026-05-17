@@ -88,7 +88,11 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 
 		// Search the adapter set. iterdrag uses searxng for breadth; arxiv is
 		// available for research-leaning sub-questions but the simple port
-		// always uses searxng — the planner in Phase C can override.
+		// always uses searxng — the planner in Phase C can override. When
+		// r2g is registered it's queried alongside searxng — the curated
+		// chunks are prepended so they take the [1..K] citation slots and
+		// TGS-RAG Channel 1's voting (inside r2g) composes naturally with
+		// Channel 2's orphan bridging (in this loop).
 		hits, err := deps.Adapters.Search(ctx, "searxng", currentQuestion, 5)
 		if err != nil {
 			if deps.Logger != nil {
@@ -100,6 +104,20 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 			SourceID: "searxng", AdapterID: "searxng",
 			NHits: len(hits), AvgTrust: 0.4,
 		})
+		if deps.Adapters.Has("r2g") {
+			r2gHits, err := deps.Adapters.Search(ctx, "r2g", currentQuestion, 5)
+			if err != nil {
+				if deps.Logger != nil {
+					deps.Logger.WithField("iter", iter).Warn("r2g error, continuing", "err", err.Error())
+				}
+			} else if len(r2gHits) > 0 {
+				hits = append(r2gHits, hits...)
+				sourcesUsed = append(sourcesUsed, searchcore.SourceUsage{
+					SourceID: "r2g", AdapterID: "r2g",
+					NHits: len(r2gHits), AvgTrust: 0.7,
+				})
+			}
+		}
 		hitsCount += len(hits)
 
 		// Ask the LLM to answer the current sub-question grounded in the hits,

@@ -56,10 +56,11 @@ func (f *iterdragFakeLLM) Complete(_ context.Context, _ llmclient.ChatRequest) (
 }
 
 // iterdragFakeAdapters returns 2 hits per Search, identical to the
-// iterative_refinement test fixture. iterdrag only consults "searxng".
+// iterative_refinement test fixture. Has reports only searxng so the
+// r2g composition branch stays inert.
 type iterdragFakeAdapters struct{}
 
-func (iterdragFakeAdapters) Has(_ string) bool { return true }
+func (iterdragFakeAdapters) Has(id string) bool { return id == "searxng" }
 
 func (iterdragFakeAdapters) Search(_ context.Context, _, query string, _ int) ([]searchcore.AdapterHit, error) {
 	return []searchcore.AdapterHit{
@@ -264,10 +265,11 @@ func (f *iterdragCitingLLM) Complete(_ context.Context, req llmclient.ChatReques
 
 // fiveHitAdaptersIterDrag returns 5 hits per Search so iterdrag orphan
 // tests have room to vary which indices are cited. Uses query in the URL
-// so multi-iter resurrection assertions can pin the right hit.
+// so multi-iter resurrection assertions can pin the right hit. Has
+// reports only searxng — r2g composition has its own fixture.
 type fiveHitAdaptersIterDrag struct{}
 
-func (fiveHitAdaptersIterDrag) Has(_ string) bool { return true }
+func (fiveHitAdaptersIterDrag) Has(id string) bool { return id == "searxng" }
 
 func (fiveHitAdaptersIterDrag) Search(_ context.Context, _, query string, _ int) ([]searchcore.AdapterHit, error) {
 	out := make([]searchcore.AdapterHit, 5)
