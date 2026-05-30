@@ -3,9 +3,11 @@ package activities
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
 )
 
 // DistillRunStoreDeps owns the bookkeeping activity that advances the
@@ -95,5 +97,13 @@ func (d *DistillRunStoreDeps) MarkStatus(ctx context.Context, in MarkDistillStat
 		oldMean, newMean, delta,
 		newModelID, errText, in.Completed,
 	)
-	return err
+	if err != nil {
+		activity.GetLogger(ctx).Error("MarkStatus: DB update failed",
+			"distill_run_id", in.DistillRunID,
+			"status", in.Status,
+			"error", err.Error(),
+		)
+		return fmt.Errorf("MarkStatus distill_run=%s status=%s: %w", in.DistillRunID, in.Status, err)
+	}
+	return nil
 }

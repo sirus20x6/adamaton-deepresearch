@@ -2,8 +2,10 @@ package activities
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
 )
 
 // HarvestDeps owns the distillation-candidate harvest activity. It runs
@@ -29,6 +31,7 @@ type HarvestOutput struct {
 }
 
 func (d *HarvestDeps) HarvestCandidates(ctx context.Context, in HarvestInput) (HarvestOutput, error) {
+	log := activity.GetLogger(ctx)
 	var out HarvestOutput
 	// Step 1: chain unchained traces to their nearest prior in-session
 	// sibling within a 30-minute window. The correlated subquery picks
@@ -51,7 +54,8 @@ func (d *HarvestDeps) HarvestCandidates(ctx context.Context, in HarvestInput) (H
 		   )
 	`)
 	if err != nil {
-		return out, err
+		log.Error("HarvestCandidates: backfill traces failed", "error", err.Error())
+		return out, fmt.Errorf("HarvestCandidates backfill traces: %w", err)
 	}
 	out.BackfilledTraces = int(tag.RowsAffected())
 
@@ -71,7 +75,8 @@ func (d *HarvestDeps) HarvestCandidates(ctx context.Context, in HarvestInput) (H
 		 )
 	`)
 	if err != nil {
-		return out, err
+		log.Error("HarvestCandidates: insert candidates failed", "error", err.Error())
+		return out, fmt.Errorf("HarvestCandidates insert candidates: %w", err)
 	}
 	out.NewCandidates = int(tag.RowsAffected())
 	return out, nil

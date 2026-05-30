@@ -29,15 +29,23 @@ import (
 // agree-or-reject" core; constraint scoring lands in C.6/C.8.
 type DualConfidence struct{}
 
-func (DualConfidence) ID() string                { return "dual_confidence_with_rejection" }
-func (DualConfidence) QuestionClass() []string   { return []string{"factual", "contested"} }
+func (DualConfidence) ID() string              { return "dual_confidence_with_rejection" }
+func (DualConfidence) QuestionClass() []string { return []string{"factual", "contested"} }
 
-// jaccardAlignThreshold: token-set Jaccard floor for "the two passes agree."
-// 0.6 is lenient — a false-positive alignment is cheaper than a false-positive
-// disagreement, which spawns two extra claims plus an edge.
-const jaccardAlignThreshold = 0.6
+// defaultJaccardAlignThreshold is the fallback Jaccard floor when the caller
+// does not set Budget.JaccardAlignThreshold. 0.6 is lenient — a false-positive
+// alignment is cheaper than a false-positive disagreement, which spawns two
+// extra claims plus an edge.
+const defaultJaccardAlignThreshold = 0.6
 
 func (s DualConfidence) Run(ctx context.Context, in searchcore.Input, deps searchcore.Deps) (searchcore.Output, error) {
+	// Resolve tuning constants: prefer values from Budget (wired from config),
+	// fall back to the built-in defaults so behaviour is unchanged when unset.
+	jaccardThreshold := in.Budget.JaccardAlignThreshold
+	if jaccardThreshold <= 0 {
+		jaccardThreshold = defaultJaccardAlignThreshold
+	}
+
 	candidates := 3
 	if in.Budget.MaxAdapterCalls > 0 {
 		if c := in.Budget.MaxAdapterCalls / 3; c < candidates {
@@ -92,7 +100,7 @@ func (s DualConfidence) Run(ctx context.Context, in searchcore.Input, deps searc
 			return searchcore.Output{Summary: lastSynth, StoppedReason: "llm_error"}, fmt.Errorf("candidate %d pass B: %w", cand, err)
 		}
 
-		ids, synth, err := s.resolveCandidate(ctx, deps, in, window, passA, passB)
+		ids, synth, err := s.resolveCandidate(ctx, deps, in, window, passA, passB, jaccardThreshold)
 		if err != nil {
 			return searchcore.Output{Summary: lastSynth, StoppedReason: "sink_error"}, fmt.Errorf("candidate %d: %w", cand, err)
 		}
@@ -119,9 +127,9 @@ func (s DualConfidence) Run(ctx context.Context, in searchcore.Input, deps searc
 // → two claims + a contradicts edge, both forced to ModeFresh.
 func (s DualConfidence) resolveCandidate(
 	ctx context.Context, deps searchcore.Deps, in searchcore.Input,
-	window []searchcore.AdapterHit, passA, passB llmPass,
+	window []searchcore.AdapterHit, passA, passB llmPass, jaccardThreshold float64,
 ) ([]uuid.UUID, string, error) {
-	aligned := jaccardAligned(passA.text, passB.text, jaccardAlignThreshold)
+	aligned := jaccardAligned(passA.text, passB.text, jaccardThreshold)
 	switch {
 	case aligned && passA.text != "":
 		cid, err := deps.Sink.EmitClaim(ctx, searchcore.Claim{

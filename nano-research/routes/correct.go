@@ -35,6 +35,18 @@ func RegisterCorrect(r *mux.Router, pool *pgxpool.Pool, logger *logrus.Logger) {
 			return
 		}
 		stage := mux.Vars(req)["stage"]
+		if stage == "" {
+			writeErr(w, http.StatusBadRequest, "stage required")
+			return
+		}
+		if len(stage) > 64 {
+			writeErr(w, http.StatusBadRequest, "stage too long (max 64 chars)")
+			return
+		}
+		if !isValidUTF8NoBOM(stage) {
+			writeErr(w, http.StatusBadRequest, "stage contains invalid characters")
+			return
+		}
 		var body CorrectStageRequest
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
@@ -42,6 +54,18 @@ func RegisterCorrect(r *mux.Router, pool *pgxpool.Pool, logger *logrus.Logger) {
 		}
 		if body.Note == "" {
 			writeErr(w, http.StatusBadRequest, "note required")
+			return
+		}
+		if len(body.Note) > 32768 {
+			writeErr(w, http.StatusBadRequest, "note too long (max 32768 chars)")
+			return
+		}
+		if !isValidUTF8NoBOM(body.Note) {
+			writeErr(w, http.StatusBadRequest, "note contains invalid characters")
+			return
+		}
+		if body.PreviousTraceID != "" && len(body.PreviousTraceID) > 64 {
+			writeErr(w, http.StatusBadRequest, "previous_trace_id too long")
 			return
 		}
 		var prevID *uuid.UUID

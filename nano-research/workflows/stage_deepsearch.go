@@ -45,14 +45,36 @@ func StageDeepSearchWorkflow(ctx workflow.Context, in StageInput) (StageOutput, 
 		}
 		childCtx := workflow.WithChildOptions(ctx, childOpts)
 
+		// Resolve budget constants from Config, falling back to defaults
+		// (MaxAdapterCalls=12, MaxWallClock=15m) so behaviour is unchanged
+		// when the config keys are absent.
+		maxAdapterCalls := 12
+		if v, ok := in.Config["searchcore_max_adapter_calls"].(int); ok && v > 0 {
+			maxAdapterCalls = v
+		}
+		maxWallClock := 15 * time.Minute
+		if v, ok := in.Config["searchcore_max_wall_clock_seconds"].(int); ok && v > 0 {
+			maxWallClock = time.Duration(v) * time.Second
+		}
+		jaccardThreshold := 0.0
+		if v, ok := in.Config["searchcore_jaccard_align_threshold"].(float64); ok && v > 0 {
+			jaccardThreshold = v
+		}
+		orphanCarryCap := 0
+		if v, ok := in.Config["searchcore_orphan_carry_cap"].(int); ok && v > 0 {
+			orphanCarryCap = v
+		}
+
 		strategyIn := searchcore.Input{
 			RunID:      in.RunID,
 			QuestionID: in.RunID,
 			Question:   in.Topic,
 			Mode:       searchcore.ModeFresh,
 			Budget: searchcore.Budget{
-				MaxAdapterCalls: 12,
-				MaxWallClock:    15 * time.Minute,
+				MaxAdapterCalls:       maxAdapterCalls,
+				MaxWallClock:          maxWallClock,
+				JaccardAlignThreshold: jaccardThreshold,
+				OrphanCarryCap:        orphanCarryCap,
 			},
 		}
 		var dispatchOut searchcorewf.DispatchOutput

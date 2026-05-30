@@ -40,6 +40,13 @@ func (IterDrag) QuestionClass() []string {
 const iterdragDefaultIterations = 4
 
 func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.Deps) (searchcore.Output, error) {
+	// Resolve tuning constants: prefer values from Budget (wired from config),
+	// fall back to the built-in defaults so behaviour is unchanged when unset.
+	orphanCap := in.Budget.OrphanCarryCap
+	if orphanCap <= 0 {
+		orphanCap = defaultOrphanCarryCap
+	}
+
 	iterations := iterdragDefaultIterations
 	if in.Budget.MaxAdapterCalls > 0 {
 		if c := in.Budget.MaxAdapterCalls / 3; c < iterations {
@@ -164,7 +171,7 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 			}
 		}
 		// Update orphanCarry for the next sub-question: drop resurrected,
-		// append new, cap at orphanCarryCap (oldest first).
+		// append new, cap at orphanCap (oldest first).
 		var nextCarry []searchcore.AdapterHit
 		for i, h := range orphanCarry {
 			if _, ok := cited[fmt.Sprintf("O%d", i+1)]; ok {
@@ -175,8 +182,8 @@ func (s IterDrag) Run(ctx context.Context, in searchcore.Input, deps searchcore.
 		for _, o := range newOrphans {
 			nextCarry = append(nextCarry, o.Hit)
 		}
-		if len(nextCarry) > orphanCarryCap {
-			nextCarry = nextCarry[len(nextCarry)-orphanCarryCap:]
+		if len(nextCarry) > orphanCap {
+			nextCarry = nextCarry[len(nextCarry)-orphanCap:]
 		}
 		orphanCarry = nextCarry
 

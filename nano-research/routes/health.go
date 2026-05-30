@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,4 +48,19 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+// isValidUTF8NoBOM returns true if s is valid UTF-8 and contains no null
+// bytes or BOM codepoints (U+FEFF). Used by POST handlers to guard against
+// malformed/hostile string inputs before they reach the DB.
+func isValidUTF8NoBOM(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r == 0 || r == 0xFEFF {
+			return false
+		}
+	}
+	return true
 }

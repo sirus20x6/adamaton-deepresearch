@@ -36,10 +36,18 @@ const (
 // Budget is a strategy's resource envelope. ctx deadline is the hard kill;
 // MaxWallClock is a soft target. Token and adapter caps are enforced by
 // the strategy itself (best-effort).
+//
+// Tuning knobs with per-strategy defaults:
+//   - JaccardAlignThreshold: token-set Jaccard floor for dual-confidence
+//     agreement. 0 → strategy uses its built-in default (0.6).
+//   - OrphanCarryCap: max hits carried forward as orphans per iteration in
+//     iterative-refinement. 0 → strategy uses its built-in default (12).
 type Budget struct {
-	MaxLLMTokens    int
-	MaxAdapterCalls int
-	MaxWallClock    time.Duration
+	MaxLLMTokens          int
+	MaxAdapterCalls       int
+	MaxWallClock          time.Duration
+	JaccardAlignThreshold float64 // 0 → default 0.6
+	OrphanCarryCap        int     // 0 → default 12
 }
 
 // MemorySnapshot is what the strategy reads from cross-run memory. Fetched

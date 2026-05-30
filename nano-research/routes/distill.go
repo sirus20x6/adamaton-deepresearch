@@ -79,6 +79,47 @@ func RegisterDistill(r *mux.Router, pool *pgxpool.Pool, tc client.Client, logger
 				return
 			}
 		}
+		// Validate optional string fields: length limits + charset.
+		if len(body.ParentModelID) > 256 {
+			writeErr(w, http.StatusBadRequest, "parent_model_id too long (max 256 chars)")
+			return
+		}
+		if body.ParentModelID != "" && !isValidUTF8NoBOM(body.ParentModelID) {
+			writeErr(w, http.StatusBadRequest, "parent_model_id contains invalid characters")
+			return
+		}
+		if len(body.NewModelID) > 256 {
+			writeErr(w, http.StatusBadRequest, "new_model_id too long (max 256 chars)")
+			return
+		}
+		if body.NewModelID != "" && !isValidUTF8NoBOM(body.NewModelID) {
+			writeErr(w, http.StatusBadRequest, "new_model_id contains invalid characters")
+			return
+		}
+		if len(body.BaseCheckpointPath) > 1024 {
+			writeErr(w, http.StatusBadRequest, "base_checkpoint_path too long (max 1024 chars)")
+			return
+		}
+		if body.BaseCheckpointPath != "" && !isValidUTF8NoBOM(body.BaseCheckpointPath) {
+			writeErr(w, http.StatusBadRequest, "base_checkpoint_path contains invalid characters")
+			return
+		}
+		if len(body.OutputAdapterPath) > 1024 {
+			writeErr(w, http.StatusBadRequest, "output_adapter_path too long (max 1024 chars)")
+			return
+		}
+		if body.OutputAdapterPath != "" && !isValidUTF8NoBOM(body.OutputAdapterPath) {
+			writeErr(w, http.StatusBadRequest, "output_adapter_path contains invalid characters")
+			return
+		}
+		if body.MinSamples < 0 {
+			writeErr(w, http.StatusBadRequest, "min_samples must be non-negative")
+			return
+		}
+		if body.Threshold < 0 {
+			writeErr(w, http.StatusBadRequest, "threshold must be non-negative")
+			return
+		}
 		ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 		defer cancel()
 
@@ -231,18 +272,18 @@ type scanLike interface {
 
 func scanDistillRun(s scanLike) (DistillRunRow, error) {
 	var (
-		id            uuid.UUID
-		parent        string
-		newID         *string
-		status        string
-		sampleCount   *int
-		oldMean       *float64
-		newMean       *float64
-		delta         *float64
-		adapterPath   *string
-		errText       *string
-		startedAt     time.Time
-		completedAt   *time.Time
+		id          uuid.UUID
+		parent      string
+		newID       *string
+		status      string
+		sampleCount *int
+		oldMean     *float64
+		newMean     *float64
+		delta       *float64
+		adapterPath *string
+		errText     *string
+		startedAt   time.Time
+		completedAt *time.Time
 	)
 	if err := s.Scan(&id, &parent, &newID, &status, &sampleCount,
 		&oldMean, &newMean, &delta, &adapterPath, &errText,
