@@ -4,8 +4,10 @@ package activities
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore/sink"
@@ -53,9 +55,11 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 		len(b.Orphans) == 0 && len(b.Resurrections) == 0 {
 		return WriteClaimBatchOutput{}, nil
 	}
+	log := activity.GetLogger(ctx)
 	tx, err := d.Pool.Begin(ctx)
 	if err != nil {
-		return WriteClaimBatchOutput{}, err
+		log.Error("WriteClaimBatch: begin tx failed", "error", err.Error())
+		return WriteClaimBatchOutput{}, fmt.Errorf("WriteClaimBatch begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -70,7 +74,13 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			c.ID, c.RunID, c.QuestionID, c.StrategyID,
 			modeToString(c.Mode), c.Text, c.NSources, c.TraceID)
 		if err != nil {
-			return WriteClaimBatchOutput{}, err
+			log.Error("WriteClaimBatch: insert claim failed",
+				"claim_id", c.ID,
+				"run_id", c.RunID,
+				"strategy_id", c.StrategyID,
+				"error", err.Error(),
+			)
+			return WriteClaimBatchOutput{}, fmt.Errorf("insert claim %s: %w", c.ID, err)
 		}
 		out.InsertedClaims += int(ct.RowsAffected())
 	}
@@ -82,7 +92,13 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			ON CONFLICT (id) DO NOTHING`,
 			e.ID, e.ClaimID, e.SourceID, e.SourceTrust, e.URL, e.Snippet)
 		if err != nil {
-			return WriteClaimBatchOutput{}, err
+			log.Error("WriteClaimBatch: insert evidence failed",
+				"evidence_id", e.ID,
+				"claim_id", e.ClaimID,
+				"source_id", e.SourceID,
+				"error", err.Error(),
+			)
+			return WriteClaimBatchOutput{}, fmt.Errorf("insert evidence %s: %w", e.ID, err)
 		}
 		out.InsertedEvidence += int(ct.RowsAffected())
 	}
@@ -94,7 +110,14 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			ON CONFLICT (id) DO NOTHING`,
 			edge.ID, edge.SrcClaimID, edge.DstClaimID, string(edge.Kind), edge.Weight)
 		if err != nil {
-			return WriteClaimBatchOutput{}, err
+			log.Error("WriteClaimBatch: insert edge failed",
+				"edge_id", edge.ID,
+				"src_claim_id", edge.SrcClaimID,
+				"dst_claim_id", edge.DstClaimID,
+				"kind", edge.Kind,
+				"error", err.Error(),
+			)
+			return WriteClaimBatchOutput{}, fmt.Errorf("insert edge %s: %w", edge.ID, err)
 		}
 		out.InsertedEdges += int(ct.RowsAffected())
 	}
@@ -108,7 +131,14 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			o.ID, o.RunID, o.QuestionID, o.StrategyID, o.CapturedInIter,
 			o.Hit.URL, o.Hit.Title, o.Hit.Snippet, o.Hit.Trust, o.ResurrectedInIter)
 		if err != nil {
-			return WriteClaimBatchOutput{}, err
+			log.Error("WriteClaimBatch: insert orphan failed",
+				"orphan_id", o.ID,
+				"run_id", o.RunID,
+				"strategy_id", o.StrategyID,
+				"hit_url", o.Hit.URL,
+				"error", err.Error(),
+			)
+			return WriteClaimBatchOutput{}, fmt.Errorf("insert orphan %s: %w", o.ID, err)
 		}
 		out.InsertedOrphans += int(ct.RowsAffected())
 	}
@@ -121,12 +151,24 @@ func (d *WriteClaimBatchDeps) WriteClaimBatch(ctx context.Context, b sink.Batch)
 			  AND resurrected_in_iter IS NULL`,
 			r.Iter, r.RunID, r.QuestionID, r.HitURLs)
 		if err != nil {
-			return WriteClaimBatchOutput{}, err
+			log.Error("WriteClaimBatch: mark resurrected failed",
+				"run_id", r.RunID,
+				"question_id", r.QuestionID,
+				"iter", r.Iter,
+				"error", err.Error(),
+			)
+			return WriteClaimBatchOutput{}, fmt.Errorf("mark resurrected run=%s iter=%d: %w", r.RunID, r.Iter, err)
 		}
 		out.ResurrectionsApplied += int(ct.RowsAffected())
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return WriteClaimBatchOutput{}, err
+		log.Error("WriteClaimBatch: commit failed",
+			"n_claims", len(b.Claims),
+			"n_evidence", len(b.Evidence),
+			"n_edges", len(b.Edges),
+			"error", err.Error(),
+		)
+		return WriteClaimBatchOutput{}, fmt.Errorf("WriteClaimBatch commit: %w", err)
 	}
 	return out, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
@@ -28,9 +29,9 @@ type PersistArtifactInput struct {
 }
 
 type PersistArtifactOutput struct {
-	ArtifactID  uuid.UUID
+	ArtifactID   uuid.UUID
 	RelativePath string
-	Bytes       int64
+	Bytes        int64
 }
 
 // PersistArtifact writes Body to {workspace}/{stage_dir}/{name} and
@@ -41,12 +42,25 @@ func (d *PersistDeps) PersistArtifact(ctx context.Context, in PersistArtifactInp
 	if in.Workspace == "" {
 		return PersistArtifactOutput{}, errors.New("PersistArtifact: Workspace required")
 	}
+	log := activity.GetLogger(ctx)
 	subdir := stageDir(in.Stage)
 	full := filepath.Join(in.Workspace, subdir, in.Name)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		log.Error("PersistArtifact: mkdir failed",
+			"run_id", in.RunID,
+			"stage", in.Stage,
+			"path", filepath.Dir(full),
+			"error", err.Error(),
+		)
 		return PersistArtifactOutput{}, fmt.Errorf("mkdir %s: %w", filepath.Dir(full), err)
 	}
 	if err := os.WriteFile(full, []byte(in.Body), 0o644); err != nil {
+		log.Error("PersistArtifact: write failed",
+			"run_id", in.RunID,
+			"stage", in.Stage,
+			"path", full,
+			"error", err.Error(),
+		)
 		return PersistArtifactOutput{}, fmt.Errorf("write %s: %w", full, err)
 	}
 	rel := filepath.Join(subdir, in.Name)
@@ -60,6 +74,13 @@ func (d *PersistDeps) PersistArtifact(ctx context.Context, in PersistArtifactInp
 		TraceID: in.TraceID,
 	})
 	if err != nil {
+		log.Error("PersistArtifact: DB insert failed",
+			"run_id", in.RunID,
+			"stage", in.Stage,
+			"name", in.Name,
+			"kind", in.Kind,
+			"error", err.Error(),
+		)
 		return PersistArtifactOutput{}, fmt.Errorf("insert artifact: %w", err)
 	}
 	return PersistArtifactOutput{ArtifactID: id, RelativePath: rel, Bytes: int64(len(in.Body))}, nil

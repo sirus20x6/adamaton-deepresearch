@@ -35,14 +35,14 @@ type CreateRunRequest struct {
 }
 
 type RunResponse struct {
-	ID         uuid.UUID  `json:"id"`
-	Topic      string     `json:"topic"`
-	Profile    string     `json:"profile"`
-	Status     string     `json:"status"`
-	SessionID  uuid.UUID  `json:"session_id"`
-	Workspace  string     `json:"workspace"`
-	WorkflowID *string    `json:"workflow_id,omitempty"`
-	StartedAt  time.Time  `json:"started_at"`
+	ID          uuid.UUID  `json:"id"`
+	Topic       string     `json:"topic"`
+	Profile     string     `json:"profile"`
+	Status      string     `json:"status"`
+	SessionID   uuid.UUID  `json:"session_id"`
+	Workspace   string     `json:"workspace"`
+	WorkflowID  *string    `json:"workflow_id,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
@@ -70,6 +70,24 @@ func RegisterRuns(r *mux.Router, cfg RunsConfig) {
 		if body.Topic == "" {
 			writeErr(w, http.StatusBadRequest, "topic required")
 			return
+		}
+		if len(body.Topic) > 2048 {
+			writeErr(w, http.StatusBadRequest, "topic too long (max 2048 chars)")
+			return
+		}
+		if !isValidUTF8NoBOM(body.Topic) {
+			writeErr(w, http.StatusBadRequest, "topic contains invalid characters")
+			return
+		}
+		if body.Profile != "" {
+			if len(body.Profile) > 128 {
+				writeErr(w, http.StatusBadRequest, "profile too long (max 128 chars)")
+				return
+			}
+			if !isValidUTF8NoBOM(body.Profile) {
+				writeErr(w, http.StatusBadRequest, "profile contains invalid characters")
+				return
+			}
 		}
 		if body.Profile == "" {
 			body.Profile = "local_quick"

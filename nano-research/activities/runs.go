@@ -5,9 +5,11 @@ package activities
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-deepresearch/nano-research/store"
 )
@@ -20,5 +22,13 @@ type RunsDeps struct {
 // MarkRunStatus is the activity ResearchWorkflow uses to advance the
 // research_runs.status column through pending → running → completed/failed.
 func (d *RunsDeps) MarkRunStatus(ctx context.Context, runID uuid.UUID, status string) error {
-	return store.MarkStatus(ctx, d.Pool, runID, status)
+	if err := store.MarkStatus(ctx, d.Pool, runID, status); err != nil {
+		activity.GetLogger(ctx).Error("MarkRunStatus failed",
+			"run_id", runID,
+			"status", status,
+			"error", err.Error(),
+		)
+		return fmt.Errorf("MarkRunStatus run=%s status=%s: %w", runID, status, err)
+	}
+	return nil
 }

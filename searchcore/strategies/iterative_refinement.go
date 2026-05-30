@@ -15,12 +15,12 @@ import (
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
 )
 
-// orphanCarryCap bounds how many carried-forward orphans get injected
-// into the next iter's prompt. Without a cap, a 4-iter run with 8 hits
-// each and zero citations would dump 32 entries into iter 4's prompt.
+// defaultOrphanCarryCap is the fallback cap when the caller does not set
+// Budget.OrphanCarryCap. Without a cap, a 4-iter run with 8 hits each
+// and zero citations would dump 32 entries into iter 4's prompt.
 // 12 is roughly one extra adapter call's worth of context — keeps the
 // prompt readable without dropping recent orphans on the floor.
-const orphanCarryCap = 12
+const defaultOrphanCarryCap = 12
 
 // citationRE matches the [N] / [O*] / [N, O2] citation forms the
 // iterative_refinement prompt asks the LLM to emit.
@@ -46,6 +46,13 @@ func (IterativeRefinement) QuestionClass() []string {
 }
 
 func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps searchcore.Deps) (searchcore.Output, error) {
+	// Resolve tuning constants: prefer values from Budget (wired from config),
+	// fall back to the built-in defaults so behaviour is unchanged when unset.
+	orphanCap := in.Budget.OrphanCarryCap
+	if orphanCap <= 0 {
+		orphanCap = defaultOrphanCarryCap
+	}
+
 	iterations := 4
 	if in.Budget.MaxAdapterCalls > 0 && in.Budget.MaxAdapterCalls/3 < iterations {
 		iterations = in.Budget.MaxAdapterCalls / 3
@@ -191,8 +198,8 @@ func (s IterativeRefinement) Run(ctx context.Context, in searchcore.Input, deps 
 		for _, o := range newOrphans {
 			nextCarry = append(nextCarry, o.Hit)
 		}
-		if len(nextCarry) > orphanCarryCap {
-			nextCarry = nextCarry[len(nextCarry)-orphanCarryCap:]
+		if len(nextCarry) > orphanCap {
+			nextCarry = nextCarry[len(nextCarry)-orphanCap:]
 		}
 		orphanCarry = nextCarry
 

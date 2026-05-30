@@ -6,6 +6,9 @@ package activities
 
 import (
 	"context"
+	"fmt"
+
+	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore/sources"
@@ -38,7 +41,13 @@ type AdapterSearchOutput struct {
 func (d *AdapterDeps) AdapterSearch(ctx context.Context, in AdapterSearchInput) (AdapterSearchOutput, error) {
 	hits, err := d.Set.Search(ctx, in.AdapterID, in.Query, in.N)
 	if err != nil {
-		return AdapterSearchOutput{}, err
+		activity.GetLogger(ctx).Error("AdapterSearch failed",
+			"adapter_id", in.AdapterID,
+			"query", in.Query,
+			"n", in.N,
+			"error", err.Error(),
+		)
+		return AdapterSearchOutput{}, fmt.Errorf("AdapterSearch %s: %w", in.AdapterID, err)
 	}
 	return AdapterSearchOutput{Hits: hits}, nil
 }
@@ -55,7 +64,12 @@ type AdapterFetchOutput struct {
 func (d *AdapterDeps) AdapterFetch(ctx context.Context, in AdapterFetchInput) (AdapterFetchOutput, error) {
 	c, err := d.Set.Fetch(ctx, in.AdapterID, in.URL)
 	if err != nil {
-		return AdapterFetchOutput{}, err
+		activity.GetLogger(ctx).Error("AdapterFetch failed",
+			"adapter_id", in.AdapterID,
+			"url", in.URL,
+			"error", err.Error(),
+		)
+		return AdapterFetchOutput{}, fmt.Errorf("AdapterFetch %s %s: %w", in.AdapterID, in.URL, err)
 	}
 	return AdapterFetchOutput{Content: c}, nil
 }
