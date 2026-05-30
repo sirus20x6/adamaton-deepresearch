@@ -90,11 +90,22 @@ func run() error {
 	defer pool.Close()
 	logger.Info("postgres pool ready")
 
-	// Trace sink shared across all LLM call activities. Metrics are
-	// registered on the worker's local registry (we don't expose
-	// /metrics from the worker today; the HTTP service does).
+	// Worker-local Prometheus registry. Metrics are registered here but
+	// not exposed over HTTP from the worker today (the HTTP service owns
+	// /metrics); the registry keeps the collectors' state for the process
+	// lifetime and gives a single place to attach a scrape endpoint later.
+	metricsReg := prometheus.NewRegistry()
+
+	// Trace sink shared across all LLM call activities.
 	sinkMetrics := llmclient.NewSinkMetrics()
-	sinkMetrics.Register(prometheus.NewRegistry())
+	sinkMetrics.Register(metricsReg)
+
+	// Per-stage failure counters for the research pipeline. Registered on
+	// the same worker-local registry; incremented by the RecordStageFailure
+	// activity that ResearchWorkflow calls fire-and-forget on stage failure.
+	stageMetrics := activities.NewStageMetrics()
+	stageMetrics.Register(metricsReg)
+
 	sink := llmclient.NewSink(llmclient.SinkConfig{Pool: pool, Logger: logger, Metrics: sinkMetrics})
 	defer sink.Stop(context.Background())
 	llmClient := &llmclient.Client{
@@ -229,6 +240,12 @@ func run() error {
 	// without polling.
 	evtDeps := &activities.EventDeps{Pool: pool}
 	w.RegisterActivityWithOptions(evtDeps.EmitEvent, activity.RegisterOptions{Name: workflows.ActEmitEvent})
+
+	// Per-stage failure counter activity. ResearchWorkflow calls it
+	// fire-and-forget when a stage child fails; it increments the
+	// stageMetrics CounterVec registered above.
+	stageMetricsDeps := &activities.StageMetricsDeps{Metrics: stageMetrics}
+	w.RegisterActivityWithOptions(stageMetricsDeps.RecordStageFailure, activity.RegisterOptions{Name: workflows.ActRecordStageFailure})
 
 	w.RegisterWorkflowWithOptions(workflows.HarvestCandidatesWorkflow, workflow.RegisterOptions{Name: workflows.WorkflowHarvestCandidates})
 

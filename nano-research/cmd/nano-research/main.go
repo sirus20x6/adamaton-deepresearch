@@ -6,7 +6,7 @@
 //
 // Configuration (env vars):
 //
-//	NANO_RESEARCH_PORT          — listen port (default 7378)
+//	NANO_RESEARCH_PORT          — listen port (default 7378); also serves /metrics
 //	NANO_RESEARCH_DSN           — postgres DSN (shared evo DB)
 //	NANO_RESEARCH_WORKSPACE     — root for per-run workspaces (default /var/lib/nano-research)
 //	NANO_RESEARCH_PPROF_PORT    — pprof + /metrics side port (default 7379, "" disables)
@@ -89,6 +89,15 @@ func run() error {
 	routes.RegisterTraces(r, pool, logger)
 	routes.RegisterEvents(r, pool, logger)
 	routes.RegisterCorrect(r, pool, logger)
+
+	// Expose /metrics on the PUBLIC service port too, not only the pprof
+	// side-port. Prometheus scrape configs that already reach the service
+	// on 7378 (for /healthz) can then pull metrics from the same port
+	// without also having to reach the 7379 pprof port — which is commonly
+	// firewalled or simply not published in the container deployments.
+	// The pprof side-port keeps its own /metrics handler below, so any
+	// scraper already pointed at 7379 is unaffected.
+	r.Handle("/metrics", promhttp.HandlerFor(metricsReg, promhttp.HandlerOpts{Registry: metricsReg}))
 
 	pprofPort := envOr("NANO_RESEARCH_PPROF_PORT", "7379")
 	var pprofSrv *http.Server
