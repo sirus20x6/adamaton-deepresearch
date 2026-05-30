@@ -105,14 +105,22 @@ func ResearchWorkflow(ctx workflow.Context, in ResearchInput) (ResearchResult, e
 		if err != nil {
 			logger.Error("stage failed", "stage", sc.Stage, "err", err)
 			failedStages = append(failedStages, sc.Stage)
+			// Halt-on-fail stages (SETUP, CODING) abort the run; everything
+			// else continues with a placeholder. Resolve the outcome up
+			// front so the failure counter is tagged correctly.
+			halt := sc.Stage == StageSetup || sc.Stage == StageCoding
+			outcome := activities.StageOutcomeSoft
+			if halt {
+				outcome = activities.StageOutcomeHalt
+			}
+			recordStageFailure(ctx, sc.Stage, outcome)
 			emitEvent(ctx, in.RunID, "stage.finished", map[string]any{
 				"stage":          sc.Stage,
 				"artifact_count": 0,
 				"failed":         true,
 				"error":          err.Error(),
 			})
-			// Halt-on-fail stages (SETUP, CODING) abort the run.
-			if sc.Stage == StageSetup || sc.Stage == StageCoding {
+			if halt {
 				_ = workflow.ExecuteActivity(ctx, ActMarkRunStatus, in.RunID, "failed").Get(ctx, nil)
 				emitEvent(ctx, in.RunID, "run.completed", map[string]any{
 					"status":         "failed",
@@ -176,5 +184,30 @@ func emitEvent(ctx workflow.Context, runID uuid.UUID, eventType string, payload 
 	if err := workflow.ExecuteActivity(ectx, ActEmitEvent, in).Get(ectx, nil); err != nil {
 		workflow.GetLogger(ctx).Warn("emit event failed (continuing)",
 			"run_id", runID, "event", eventType, "err", err)
+	}
+}
+
+// recordStageFailure is a fire-and-forget helper around the
+// RecordStageFailure activity. The counter increment lives in an activity
+// (not inline in this workflow) because Prometheus mutations are a
+// non-deterministic side effect that would re-fire on every workflow
+// replay if done in the workflow body. Like emitEvent, the result is
+// purely observational: a failure here is logged and swallowed so the
+// run's control flow is unchanged.
+func recordStageFailure(ctx workflow.Context, stage, outcome string) {
+	ao := workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    250 * time.Millisecond,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    2 * time.Second,
+			MaximumAttempts:    2,
+		},
+	}
+	mctx := workflow.WithActivityOptions(ctx, ao)
+	in := activities.RecordStageFailureInput{Stage: stage, Outcome: outcome}
+	if err := workflow.ExecuteActivity(mctx, ActRecordStageFailure, in).Get(mctx, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("record stage failure metric failed (continuing)",
+			"stage", stage, "outcome", outcome, "err", err)
 	}
 }
