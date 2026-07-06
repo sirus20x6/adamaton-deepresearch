@@ -1,0 +1,58 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-deepresearch-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: deepresearch
+      # Sibling checkouts required by go.mod relative replaces:
+      #   searchcore:    ../../core
+      #   nano-research: ../../core, ../../delegator/*, ../../evolve/*,
+      #                  ../../knowledge/*, ../../platform/*,
+      #                  ../../deepresearch/nano-research (self — resolved by the
+      #                  'deepresearch' checkout path above), ../searchcore (in-repo)
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-core
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: core
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-delegator
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: delegator
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-evolve
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: evolve
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-knowledge
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: knowledge
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-platform
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: platform
+      - name: vet and test all modules
+        env:
+          GOGENTS_SKIP_DOCKER_TESTS: "1"
+          GOFLAGS: -mod=mod
+        run: |
+          set -euo pipefail
+          cd deepresearch
+          find . -name go.mod -not -path '*/vendor/*' | while read -r m; do
+            d=$(dirname "$m")
+            echo "== $d"
+            (cd "$d" && GOWORK=off go vet ./... && GOWORK=off go build ./... && GOWORK=off go test ./...)
+          done
