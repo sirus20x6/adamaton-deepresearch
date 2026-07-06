@@ -19,31 +19,17 @@ jobs:
       #                  ../../knowledge/*, ../../platform/*,
       #                  ../../deepresearch/nano-research (self — resolved by the
       #                  'deepresearch' checkout path above), ../searchcore (in-repo)
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-core
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: core
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-delegator
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: delegator
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-evolve
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: evolve
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-knowledge
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: knowledge
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-platform
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: platform
+      # NOTE: cloned over SSH in a run step because the job-scoped GITHUB_TOKEN
+      # cannot read other private repos (actions/checkout returns Not Found) and
+      # no cross-repo PAT secret is configured. The self-hosted runner executes
+      # as the workstation user, whose SSH key has access to all sibling repos.
+      - name: checkout siblings (ssh)
+        run: |
+          set -euo pipefail
+          for r in core delegator evolve knowledge platform; do
+            rm -rf "$r"
+            git clone --depth 1 "git@github.com:sirus20x6/adamaton-$r.git" "$r"
+          done
       - name: vet and test all modules
         env:
           GOGENTS_SKIP_DOCKER_TESTS: "1"
