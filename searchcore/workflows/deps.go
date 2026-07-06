@@ -2,7 +2,9 @@ package workflows
 
 import (
 	"context"
+	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/sirupsen/logrus"
@@ -20,6 +22,21 @@ import (
 // stays focused on its own strategy and doesn't import helpers from a sibling
 // strategy's file.
 func newWorkflowDeps(wfCtx workflow.Context) searchcore.Deps {
+	// Every ExecuteActivity issued through the Deps closures needs a
+	// StartToClose (or ScheduleToClose) timeout, or Temporal rejects the
+	// command with InvalidArgument. The per-strategy workflows call
+	// newWorkflowDeps directly off their child-workflow context, which
+	// inherits no activity options across the workflow boundary — so set
+	// defaults here (surfaced by the workflows testsuite tests; production
+	// would fail identically on the first leaf activity call).
+	wfCtx = workflow.WithActivityOptions(wfCtx, workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumAttempts:    3,
+		},
+	})
 	return searchcore.Deps{
 		LLM:      &wfLLMRunner{wfCtx: wfCtx},
 		Adapters: &wfAdapterSet{wfCtx: wfCtx},
