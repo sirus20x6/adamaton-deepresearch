@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirus20x6/adamaton-core/tracectx"
 	"github.com/sirus20x6/adamaton-deepresearch/searchcore"
 )
 
@@ -33,7 +34,7 @@ type R2G struct {
 func NewR2G(baseURL string) *R2G {
 	return &R2G{
 		BaseURL:    baseURL,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		HTTPClient: tracectx.Client(30 * time.Second),
 	}
 }
 

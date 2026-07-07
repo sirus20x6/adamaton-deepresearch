@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/sirus20x6/adamaton-core/tracectx"
 )
 
 // SearchResult is one catalog row returned by the plugin-host.
@@ -68,7 +70,7 @@ func Search(ctx context.Context, baseURL, source, query string, limit int) ([]Se
 	}
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := tracectx.Client(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: GET %s: %w", u.Redacted(), err)

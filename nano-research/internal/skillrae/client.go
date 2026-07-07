@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/sirus20x6/adamaton-core/tracectx"
 )
 
 // Client posts to skills-rae:7376/v1/rae/compile. BaseURL empty disables
@@ -27,7 +29,7 @@ type Client struct {
 func New(baseURL string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(baseURL, "/"),
-		HTTP:    &http.Client{Timeout: 15 * time.Second},
+		HTTP:    tracectx.Client(15 * time.Second),
 	}
 }
 
