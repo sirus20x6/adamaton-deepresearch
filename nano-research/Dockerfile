@@ -26,6 +26,12 @@ COPY deepresearch ./deepresearch
 COPY delegator ./delegator
 COPY evolve ./evolve
 COPY platform ./platform
+# knowledge/r2g/go.mod (and reindex) replace github.com/sirus20x6/ztok-go
+# with ../../ztok/bindings/go — workspace-mode module loading reads that
+# go.mod even for CGO_ENABLED=0 builds that never link libztok, so the
+# binding module must exist in the build context. ztok is a real dir at
+# the umbrella root (not a submodule); only the Go binding is needed here.
+COPY ztok/bindings/go ./ztok/bindings/go
 
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags='-s -w' \
