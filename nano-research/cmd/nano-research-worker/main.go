@@ -290,9 +290,15 @@ func run() error {
 	// composition: curated chunks from r2g sit alongside web breadth.
 	searxngURL := envOr("SEARXNG_URL", "http://searxng:8080")
 	r2gURL := os.Getenv("R2G_URL")
+	// Phase C deep-read: with R2G_URL set, the arXiv adapter's Fetch
+	// downloads the paper PDF and ingests it into r2g /v3/documents
+	// (server-side pdftotext → chunk → embed). Without it, Fetch keeps
+	// the abstract-snippet fallback.
+	arxivAdapter := sources.NewArXiv()
+	arxivAdapter.R2GBaseURL = r2gURL
 	adapters := []sources.Adapter{
 		sources.NewSearxNG(searxngURL),
-		sources.NewArXiv(),
+		arxivAdapter,
 		sources.NewGitHub(),
 		sources.NewGovStats(),
 	}

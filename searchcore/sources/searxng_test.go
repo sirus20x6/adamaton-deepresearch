@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,30 +95,5 @@ func TestSearxNGFetch(t *testing.T) {
 	}
 }
 
-func TestGovStats(t *testing.T) {
-	g := NewGovStats()
-	if g.ID() != "govstats" {
-		t.Errorf("ID = %q, want govstats", g.ID())
-	}
-	if g.Trust() != 0.9 {
-		t.Errorf("Trust = %v, want 0.9", g.Trust())
-	}
-
-	// Search is a Phase B placeholder: empty result set, no error.
-	hits, err := g.Search(context.Background(), "unemployment rate", 5)
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	if len(hits) != 0 {
-		t.Errorf("hits = %d, want 0 (placeholder)", len(hits))
-	}
-
-	// Fetch returns ErrNotApplicable with the URL echoed.
-	c, err := g.Fetch(context.Background(), "https://data.gov/x")
-	if !errors.Is(err, ErrNotApplicable) {
-		t.Errorf("Fetch err = %v, want ErrNotApplicable", err)
-	}
-	if c.URL != "https://data.gov/x" {
-		t.Errorf("Fetch URL = %q, want echoed input", c.URL)
-	}
-}
+// GovStats identity + fixture-backed Search/Fetch tests live in
+// govstats_test.go.
